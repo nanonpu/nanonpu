@@ -1,13 +1,20 @@
 """RV32I reference model (software interpreter) — see docs/interface_spec.md
-§10, §8 (MMIO) and docs/prd.md FR-06.
+§10, §8 (MMIO) and docs/prd.md FR-06, FR-08.
 
 Interprets the full RV32I base integer ISA that rtl/control.sv recognizes
 (interface_spec.md §4's opcode/funct3/funct7 table) plus the MMIO register
-window (UART TXDATA/STATUS/RXDATA + 64-bit cycle counter, §8), so an RTL
-simulation's register-write trace can be diffed against this model
-instruction-by-instruction. An encoding control.sv doesn't recognize is a
-silent NOP here too (pc+4, no side effects) — the same thing real hardware
-does, not a crash.
+window (UART TXDATA/STATUS/RXDATA + 64-bit cycle counter + the NPU register
+block, §8), so an RTL simulation's register-write trace can be diffed
+against this model instruction-by-instruction. An encoding control.sv
+doesn't recognize is a silent NOP here too (pc+4, no side effects) — the
+same thing real hardware does, not a crash.
+
+The NPU register block (§8's "NPU registers" table) runs the matmul
+synchronously the instant a valid START is written, rather than modeling
+busy-for-N-cycles timing -- the same "infinitely fast" convention already
+used for the UART (tx_busy is always 0 here too). The point (FR-08) is
+letting the compiler and the hand-written driver validate their logic
+against something before real NPU RTL exists, not cycle-accurate timing.
 
 Scope: this models the project's own ISA + MMIO contract, not the official
 riscv-tests harness's tohost/fromhost convention — NAN-58 adapts that
@@ -44,6 +51,23 @@ MMIO_UART_BASE = 0x1000_0000
 MMIO_UART_SIZE = 0x0000_0010
 MMIO_CYCLE_CNT_BASE = 0x1000_1000
 MMIO_CYCLE_CNT_SIZE = 0x0000_0008
+MMIO_NPU_BASE = 0x1000_2000
+MMIO_NPU_SIZE = 0x0000_0020
+
+# NPU register offsets within MMIO_NPU_BASE (interface_spec.md §8, "NPU
+# registers" — proposed in NAN-64).
+NPU_CTRL = 0x00
+NPU_STATUS = 0x04
+NPU_SRC_A_ADDR = 0x08
+NPU_SRC_B_ADDR = 0x0C
+NPU_DST_ADDR = 0x10
+NPU_DIM_M = 0x14
+NPU_DIM_K = 0x18
+NPU_DIM_N = 0x1C
+
+NPU_STATUS_DONE = 0b001
+NPU_STATUS_BUSY = 0b010
+NPU_STATUS_ERROR = 0b100
 
 RESET_PC = 0x0000_0000
 
@@ -61,6 +85,11 @@ def sign_extend(value: int, bits: int) -> int:
 def to_signed32(value: int) -> int:
     value &= MASK32
     return value - (1 << 32) if value & 0x8000_0000 else value
+
+
+def to_signed8(value: int) -> int:
+    value &= 0xFF
+    return value - 256 if value & 0x80 else value
 
 
 # ---------------------------------------------------------------------------
@@ -144,6 +173,17 @@ class CpuState:
     uart_tx_log: bytearray = field(default_factory=bytearray)
     uart_rx_queue: list = field(default_factory=list)
 
+    # NPU config registers (R/W) and status bits (interface_spec.md §8).
+    npu_src_a_addr: int = 0
+    npu_src_b_addr: int = 0
+    npu_dst_addr: int = 0
+    npu_dim_m: int = 0
+    npu_dim_k: int = 0
+    npu_dim_n: int = 0
+    npu_busy: bool = False
+    npu_done: bool = False
+    npu_error: bool = False
+
     def write_reg(self, rd: int, value: int) -> int:
         value &= MASK32
         if rd != 0:
@@ -163,6 +203,8 @@ class CpuState:
             return self._load_uart(addr)
         if MMIO_CYCLE_CNT_BASE <= addr < MMIO_CYCLE_CNT_BASE + MMIO_CYCLE_CNT_SIZE:
             return self._load_cycle_cnt(addr)
+        if MMIO_NPU_BASE <= addr < MMIO_NPU_BASE + MMIO_NPU_SIZE:
+            return self._load_npu(addr)
         raise ValueError(f"load from unmapped address {addr:#010x}")
 
     def store(self, addr: int, funct3: int, value: int) -> None:
@@ -176,6 +218,9 @@ class CpuState:
             return
         if MMIO_CYCLE_CNT_BASE <= addr < MMIO_CYCLE_CNT_BASE + MMIO_CYCLE_CNT_SIZE:
             return  # writes to the counter are ignored (interface_spec.md §8)
+        if MMIO_NPU_BASE <= addr < MMIO_NPU_BASE + MMIO_NPU_SIZE:
+            self._store_npu(addr, value)
+            return
         raise ValueError(f"store to unmapped address {addr:#010x}")
 
     def _load_main_mem(self, addr: int, funct3: int) -> int:
@@ -226,6 +271,107 @@ class CpuState:
         if reg == 0x4:
             return (self.cycle_count >> 32) & MASK32
         return 0
+
+    # -- NPU (interface_spec.md §8, "NPU registers") --------------------
+
+    def _load_npu(self, addr: int) -> int:
+        reg = addr - MMIO_NPU_BASE
+        if reg == NPU_CTRL:
+            return 0  # "Reads return zero."
+        if reg == NPU_STATUS:
+            return (
+                (NPU_STATUS_DONE if self.npu_done else 0)
+                | (NPU_STATUS_BUSY if self.npu_busy else 0)
+                | (NPU_STATUS_ERROR if self.npu_error else 0)
+            )
+        if reg == NPU_SRC_A_ADDR:
+            return self.npu_src_a_addr
+        if reg == NPU_SRC_B_ADDR:
+            return self.npu_src_b_addr
+        if reg == NPU_DST_ADDR:
+            return self.npu_dst_addr
+        if reg == NPU_DIM_M:
+            return self.npu_dim_m
+        if reg == NPU_DIM_K:
+            return self.npu_dim_k
+        if reg == NPU_DIM_N:
+            return self.npu_dim_n
+        return 0  # reserved, reads 0
+
+    def _store_npu(self, addr: int, value: int) -> None:
+        reg = addr - MMIO_NPU_BASE
+        if reg == NPU_STATUS:
+            return  # "Writes have no effect."
+        if self.npu_busy:
+            return  # "While BUSY, ignore START and configuration writes."
+        if reg == NPU_CTRL:
+            if value & 0x1:
+                self._npu_start()
+            return
+        if reg == NPU_SRC_A_ADDR:
+            self.npu_src_a_addr = value
+        elif reg == NPU_SRC_B_ADDR:
+            self.npu_src_b_addr = value
+        elif reg == NPU_DST_ADDR:
+            self.npu_dst_addr = value
+        elif reg == NPU_DIM_M:
+            self.npu_dim_m = value
+        elif reg == NPU_DIM_K:
+            self.npu_dim_k = value
+        elif reg == NPU_DIM_N:
+            self.npu_dim_n = value
+        # reserved offsets: writes have no effect
+
+    def _npu_start(self) -> None:
+        """Validate the latched configuration and, if valid, run the matmul
+        to completion synchronously (see the module docstring's note on
+        why this isn't modeled as busy-for-N-cycles)."""
+        self.npu_done = False
+        self.npu_error = False
+
+        m, k, n = self.npu_dim_m, self.npu_dim_k, self.npu_dim_n
+        a_addr, b_addr, c_addr = self.npu_src_a_addr, self.npu_src_b_addr, self.npu_dst_addr
+
+        def in_range(start: int, size: int) -> bool:
+            # "exact arithmetic without address or size wraparound"
+            return 0 <= start and start + size <= MAIN_MEM_SIZE
+
+        valid = (
+            m > 0
+            and k > 0
+            and n > 0
+            and in_range(a_addr, m * k)
+            and in_range(b_addr, k * n)
+            and in_range(c_addr, 4 * m * n)
+        )
+        if valid:
+            c_end = c_addr + 4 * m * n
+            a_end = a_addr + m * k
+            b_end = b_addr + k * n
+            disjoint_from_a = c_end <= a_addr or a_end <= c_addr
+            disjoint_from_b = c_end <= b_addr or b_end <= c_addr
+            valid = disjoint_from_a and disjoint_from_b
+
+        if not valid:
+            self.npu_error = True
+            self.npu_busy = False
+            return
+
+        self.npu_busy = True  # observable only in principle -- see the
+        # module docstring; this synchronous model never yields control
+        # between here and clearing it below, so nothing can poll it.
+        for i in range(m):
+            for j in range(n):
+                acc = 0
+                for kk in range(k):
+                    a_val = to_signed8(self.memory[a_addr + i * k + kk])
+                    b_val = to_signed8(self.memory[b_addr + kk * n + j])
+                    acc += a_val * b_val
+                dst = c_addr + 4 * (i * n + j)
+                self.memory[dst : dst + 4] = (acc & MASK32).to_bytes(4, "little")
+
+        self.npu_busy = False
+        self.npu_done = True
 
 
 # ---------------------------------------------------------------------------

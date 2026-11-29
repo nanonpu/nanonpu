@@ -322,11 +322,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [ ] Recorded in `docs/interface_spec.md` §9
 
 #### NAN-66 · Extend pyref.py to simulate the NPU register interface
-- **Owner:** Sharib · **P1** (High) · Size M · Labels: `area-npu`, `area-tool`, `gate-G1` · Blocked by: NAN-64 · Blocks: NAN-68, NAN-76 · PRD §5 FR-08
-- The parallelism-enabling ticket — lets the compiler and the driver develop against a software model instead of waiting for real RTL.
+- **Owner:** Sharib · **P1** (High) · Size M · Labels: `area-npu`, `area-tool`, `gate-G1` · Blocked by: NAN-64 · Blocks: NAN-68, NAN-76 · **Status: Done** · PRD §5 FR-08
+- The parallelism-enabling ticket — lets the compiler and the driver develop against a software model instead of waiting for real RTL. Runs START synchronously (no busy-for-N-cycles modeling), matching pyref's existing "infinitely fast" UART convention.
 - **Acceptance:**
-  - [ ] `pyref.py` simulates every register in NAN-64's contract
-  - [ ] A test program that pokes the simulated registers produces the expected result
+  - [x] `pyref.py` simulates every register in NAN-64's contract
+  - [x] A test program that pokes the simulated registers produces the expected result (interface_spec.md §8's worked example, a NumPy-style matmul check, and a program driving it through real store/load instructions)
 
 #### NAN-67 · NPU RTL: implement MAC/systolic array
 - **Owner:** Shorya · **P1** (High) · Size L · Labels: `area-npu`, `gate-G1`, `gate-G3` · Blocked by: NAN-64, NAN-65 · Blocks: NAN-68, NAN-70 · PRD §5 FR-10
