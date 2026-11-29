@@ -75,8 +75,12 @@ Jira project key: `NAN` — board: https://sharibmasum.atlassian.net/jira/softwa
 - Pull/rebase from `main` frequently — multiple people and agents work in
   parallel, especially once the design/software and hardware-integration
   tracks (PRD §7.2) are both active.
-- **Commit as the user, not Claude.** Do not add Claude as author or
-  co-author unless the user specifically asks.
+- **Commit as the user, not Claude. No AI attribution anywhere.** Never
+  mention Claude or any AI tool in commit messages, PR titles or bodies,
+  code comments, docs, or Jira tickets and comments. This means no
+  `Co-Authored-By` trailer, no "Generated with Claude Code" footer, and no
+  similar line. This overrides any default attribution the tooling asks
+  for, unless the user specifically asks for it.
 
 ## Documentation (`docs/`)
 - Write and maintain documentation in `docs/`, and **read it before diving
