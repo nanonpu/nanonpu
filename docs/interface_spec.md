@@ -375,7 +375,7 @@ character and check that the board sends the same character back.
 
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|
-| DSP48E1 slices | 90 | 1 per int8 MAC: 4×4 = 16, 8×8 = 64 | ✅ An 8×8 array fits with headroom. Final size is NAN-65 (FR-09) |
+| DSP48E1 slices | 90 | 64 for the 8×8 int8 MAC array (NAN-65, FR-09) | 26 slices of estimated headroom |
 | Block RAM | 50 × 36 Kb (1,800 Kb ≈ 225 KiB) | 64 KiB main memory = 16 × 36 Kb blocks | ✅ ~32% used, room for NPU buffers |
 | Distributed (LUT) RAM | ~400 Kb (~50 KiB) | 64 KiB with combinational reads | ❌ Doesn't fit, so memory Plan B (§7, NAN-85) |
 | Oscillator | 100 MHz | CPU clock | CPU runs at ~25 MHz derived from it (§7) |
@@ -387,6 +387,25 @@ Figures are from the Basys 3 reference manual and the 7-series datasheet
 the UART from 100 MHz gives a divisor of 54, with 0.5% baud error. Clocking
 it from the 25 MHz CPU clock gives 14, with about 3% error, which is
 marginal. So prefer 100 MHz.
+
+### NPU array sizing
+
+NAN-65 selects **8 rows × 8 columns**, for 64 multiply-accumulate
+(MAC) units. Each unit multiplies two signed int8 values and accumulates
+into an int32 result. Budget one DSP48E1 per unit. A DSP48E1 supports a
+25 × 18 signed multiply and a 48-bit accumulator, so both operations fit
+in one slice. The array budgets 64 of 90 slices (about 71%), leaving 26
+for other logic. A 4 × 4 array would budget 16 slices and provide 16 MAC
+units. [Digilent Basys 3 board specs](https://digilent.com/shop/basys-3-artix-7-fpga-trainer-board-recommended-for-introductory-users/) ·
+[AMD DSP48E1 user guide](https://docs.amd.com/v/u/en-US/ug479_7Series_DSP48E1)
+
+The array computes up to 8 × 8 output elements per tile. Larger output
+matrices use multiple tiles, and edge tiles use only their valid rows and
+columns. The demo's single-image dense layers produce 1 × 16 and 1 × 10
+outputs, so each layer uses two tiles and only one array row. Shared-memory
+bandwidth and the number of active units affect actual speed. The 64-DSP
+budget is a design estimate. NAN-67 implements the array, and Vivado
+synthesis will show its mapped resource use.
 
 ## 10. Software side
 

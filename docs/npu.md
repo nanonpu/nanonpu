@@ -25,8 +25,10 @@ independent of whether the CPU phase has closed.
   memory through the same address space. There's no DMA engine and no
   second memory to design — but that means bus arbitration with the CPU
   (NAN-69) is a real correctness risk, not a formality.
-- (Add here once decided: array dimensions chosen in NAN-65, any
-  pipelining inside the MAC array, how `NPU_STATUS.done` is cleared.)
+- **8 × 8 MAC array (NAN-65).** The 64 units budget 64 of the Basys 3's
+  90 DSP slices. The array processes output matrices in tiles. A single-image
+  inference only uses one row of the array. See [the sizing decision](interface_spec.md#npu-array-sizing)
+  for the budget and workload tradeoff.
 
 ## Key files
 
