@@ -11,9 +11,16 @@ MEMORY
 SECTIONS
 {
     .text : { *(.text*) } > RAM
-    .rodata : { *(.rodata*) } > RAM
-    .data : { *(.data*) } > RAM
-    .bss : { *(.bss*) *(COMMON) } > RAM
+    .rodata : { *(.rodata*) *(.srodata*) } > RAM
+    .data : { *(.data*) *(.sdata*) } > RAM
 
-    /* TODO: define _stack_top at the end of RAM once startup.s needs it. */
+    /* .sbss is RISC-V's gp-relative small-data BSS (GCC puts small
+     * uninitialized globals here instead of .bss) — it must be captured in
+     * the same zeroed range as .bss, or startup.s's zero loop misses it. */
+    _bss_start = .;
+    .bss : { *(.bss*) *(.sbss*) *(COMMON) } > RAM
+    _bss_end = .;
+
+    /* Stack grows down from the top of RAM; startup.s points sp here. */
+    _stack_top = ORIGIN(RAM) + LENGTH(RAM);
 }
