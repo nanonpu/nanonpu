@@ -36,6 +36,25 @@ is accepted. Invalid configurations report ERROR before any memory access.
 - `tb/npu/` compares the RTL with `software/model/pyref.py`, guards
   operand and result addresses, and exercises stalls and partial tiles.
   Run `make -C tb/npu` with cocotb and Verilator installed.
+- `software/programs/npu_driver.S` runs a known signed matrix multiply
+  through the NPU registers and sends the result over UART.
+
+## NAN-68 driver validation
+
+1. Build the RV32I image with
+   `make -C software/programs build/npu_driver.hex`.
+2. With NumPy installed, run
+   `python software/programs/check_npu_driver.py --image software/programs/build/npu_driver.bin`
+   to execute the binary in the Python model and compare its UART output.
+3. Run `make -C tb/npu driver` with NumPy available to cocotb. This runs
+   the same binary with the Python CPU driving the real NPU RTL ports.
+4. Once NAN-70 wires the NPU into the FPGA, capture raw UART bytes at
+   115200 baud, 8N1, from reset. Verify the capture with
+   `python software/programs/check_npu_driver.py --uart capture.bin`.
+
+The UART response starts with one status byte. Zero means success and is
+followed by four little-endian signed int32 words in row-major order.
+One means the NPU rejected the request. Two means the driver timed out.
 
 ## Gotchas
 
