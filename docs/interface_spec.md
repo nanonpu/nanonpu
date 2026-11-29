@@ -255,13 +255,52 @@ Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
 Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
 assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
 
-Top-level mux ports: `clk, rst_n, addr[31:0], write_data[31:0], mem_read,
-mem_write -> read_data[31:0]`. UART: 8N1, byte-at-a-time, busy/ready status
-bit on tx, data-ready status bit (cleared on read) on rx; baud rate TBD until
-the board's clock is known, but the plan is fixed: target 115200 8N1, divisor
-= `clk_freq_hz / 16 / 115200`, rounded to nearest integer — just a parameter
-once the board is picked, not a new design question. Cycle counter:
-free-running 64-bit, increments every clock.
+`mmio` ports (parameters `CLK_FREQ_HZ` = 100 MHz, `BAUD_RATE` = 115200):
+
+| Port       | Dir | Width | Description |
+|------------|-----|-------|-------------|
+| clk, rst_n | in  | 1     | clock, active-low reset |
+| addr       | in  | 32    | byte address of the load/store |
+| write_data | in  | 32    | store data (only `[7:0]` is used, by TXDATA) |
+| mem_read   | in  | 1     | load this cycle |
+| mem_write  | in  | 1     | store this cycle |
+| read_data  | out | 32    | register value for `addr`; 0 if `addr` isn't MMIO |
+| hit        | out | 1     | `addr` is in the UART or cycle-counter window |
+| uart_tx    | out | 1     | serial out, to `fpga_top.uart_tx_pin` (§9) |
+| uart_rx    | in  | 1     | serial in, from `fpga_top.uart_rx_pin` (§9) |
+
+`read_data` and `hit` are combinational from `addr`. Side effects (sending a
+byte, clearing `rx_ready`) happen on the rising edge that ends the
+`mem_write`/`mem_read` cycle. The core (NAN-57) uses `hit` to take
+`read_data` from `mmio` instead of `data_mem` and to suppress the
+`data_mem` write.
+
+Registers are word-aligned; `addr[1:0]` is ignored, so use `lw`/`sw` (an
+`sb` to TXDATA also works, since the byte is in `[7:0]`):
+
+| Address | Name | Access | Contents |
+|---|---|---|---|
+| `0x1000_0000` | UART TXDATA | W | Writing sends `write_data[7:0]`. Ignored while `tx_busy`; reads 0 |
+| `0x1000_0004` | UART STATUS | R | bit 0 `tx_busy`, bit 1 `rx_ready`, rest 0 |
+| `0x1000_0008` | UART RXDATA | R | Last received byte in `[7:0]`. A load clears `rx_ready` |
+| `0x1000_000C` | — | — | reserved, reads 0 |
+| `0x1000_1000` | CYCLE_LO | R | `cycle_count[31:0]` |
+| `0x1000_1004` | CYCLE_HI | R | `cycle_count[63:32]` |
+
+Writes to STATUS, RXDATA and the counter are ignored.
+
+UART: 115200 8N1, LSB first. Divisor = `CLK_FREQ_HZ / 16 / BAUD_RATE`,
+rounded to the nearest integer (54 at 100 MHz). One bit = 16 × divisor
+clocks = 864, which is 0.5% slow. RX synchronizes the pin through two flops
+and re-checks the start bit at half a bit, so shorter glitches are ignored.
+It samples each bit mid-bit and drops frames whose stop bit is 0. A new byte
+overwrites an unread one, and there's no overrun flag. `rx_ready` rises in the
+middle of the stop bit, while TX may still be sending its own stop bit, so
+software must poll `tx_busy` before every TXDATA write.
+
+Cycle counter: free-running 64-bit, reset to 0, +1 every clock. The two
+halves are separate loads, so a 64-bit read is hi → lo → hi, retried if hi
+changed (the standard `rdcycleh` idiom). There is no latch.
 
 ## 9. FPGA top level
 
