@@ -1,0 +1,117 @@
+{
+  "op_graph": [
+    {
+      "op": "matmul",
+      "name": "fc1",
+      "offload": "npu",
+      "input": "input_q",
+      "weight": "fc1_weight_int8.bin",
+      "weight_shape": [
+        784,
+        16
+      ],
+      "output": "fc1_acc"
+    },
+    {
+      "op": "bias_add",
+      "name": "fc1_bias",
+      "offload": "cpu",
+      "bias": "fc1_bias_int32.bin",
+      "bias_shape": [
+        16
+      ]
+    },
+    {
+      "op": "relu",
+      "name": "fc1_relu",
+      "offload": "cpu"
+    },
+    {
+      "op": "matmul",
+      "name": "fc2",
+      "offload": "npu",
+      "input": "hidden_q",
+      "weight": "fc2_weight_int8.bin",
+      "weight_shape": [
+        16,
+        10
+      ],
+      "output": "fc2_acc"
+    },
+    {
+      "op": "bias_add",
+      "name": "fc2_bias",
+      "offload": "cpu",
+      "bias": "fc2_bias_int32.bin",
+      "bias_shape": [
+        10
+      ]
+    },
+    {
+      "op": "argmax",
+      "name": "predicted_digit",
+      "offload": "cpu"
+    }
+  ],
+  "tensors": {
+    "input": {
+      "shape": [
+        784
+      ],
+      "dtype": "int8",
+      "scale": 0.007874015748031496,
+      "zero_point": 0,
+      "note": "pixel value in [0,1], quantized as-is (non-negative, zero_point=0)"
+    },
+    "fc1_weight_int8.bin": {
+      "shape": [
+        784,
+        16
+      ],
+      "dtype": "int8",
+      "scale": 0.005009590640781433,
+      "zero_point": 0,
+      "note": "transposed from nn.Linear's [out,in] to [in,out] for the NPU's A*B convention"
+    },
+    "fc1_bias_int32.bin": {
+      "shape": [
+        16
+      ],
+      "dtype": "int32",
+      "scale": 3.944559559670419e-05,
+      "zero_point": 0,
+      "note": "scale == input.scale * fc1_weight.scale"
+    },
+    "hidden": {
+      "shape": [
+        16
+      ],
+      "dtype": "int8",
+      "scale": 0.16385494442436638,
+      "zero_point": 0,
+      "note": "post-ReLU activation, requantized from the fc1 dequantized output"
+    },
+    "fc2_weight_int8.bin": {
+      "shape": [
+        16,
+        10
+      ],
+      "dtype": "int8",
+      "scale": 0.0077813047123706245,
+      "zero_point": 0,
+      "note": "transposed from nn.Linear's [out,in] to [in,out]"
+    },
+    "fc2_bias_int32.bin": {
+      "shape": [
+        10
+      ],
+      "dtype": "int32",
+      "scale": 0.001275005251194549,
+      "zero_point": 0,
+      "note": "scale == hidden.scale * fc2_weight.scale"
+    }
+  },
+  "quantization_scheme": "per-tensor symmetric (zero_point always 0)",
+  "float32_test_accuracy": 0.9361,
+  "quantized_test_accuracy": 0.9358
+}
