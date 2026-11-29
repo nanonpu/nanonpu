@@ -1,5 +1,4 @@
 // Register file — see docs/interface_spec.md §2 for the interface spec.
-// TODO(week 1): implement 32x32 regfile, x0 hardwired to zero.
 
 module regfile (
     input  logic        clk,
@@ -14,8 +13,20 @@ module regfile (
 
     logic [31:0] regs [32];
 
-    // TODO: decide write-then-read-same-cycle behavior (see spec) before filling this in.
-    assign rs1_data = '0;
-    assign rs2_data = '0;
+    // Async/combinational reads straight from the stored array. x0 is
+    // wired to zero here rather than in the array, so a write to x0 (below)
+    // never has to be special-cased on the read side.
+    assign rs1_data = (rs1_addr == 5'd0) ? 32'd0 : regs[rs1_addr];
+    assign rs2_data = (rs2_addr == 5'd0) ? 32'd0 : regs[rs2_addr];
+
+    // Synchronous write, x0 excluded. No same-cycle write-then-read
+    // forwarding: a write committing this edge isn't visible to rs1_data/
+    // rs2_data until the next cycle, since those are combinational reads of
+    // `regs` as it stood before this edge (interface_spec.md §2).
+    always_ff @(posedge clk) begin
+        if (rd_we && rd_addr != 5'd0) begin
+            regs[rd_addr] <= rd_data;
+        end
+    end
 
 endmodule
