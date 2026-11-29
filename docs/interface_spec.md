@@ -2,10 +2,10 @@
 
 Status: DRAFT — this is the spec-phase deliverable. Once a section below is
 agreed, every task can be built standalone against it without waiting on any
-other task. Most port tables, widths and timing are settled below; the few
-items still marked TBD (UART baud rate, FPGA board, LED width) are genuinely
-blocked on picking a physical board, not on agreement — everything else is
-ready for review.
+other task. Most port tables, widths and timing are settled below. The
+board is picked (Digilent Basys 3, §9, NAN-48); the two remaining TBDs, the
+UART divisor and the `led` width, are now just parameters to fill in under
+NAN-63. Everything else is ready for review.
 
 This file is the human-readable half of the contract. The code-level half —
 shared encodings that RTL modules actually `import` so they can't drift from
@@ -131,6 +131,12 @@ Combinational. Source of truth is a table, one row per RV32I instruction.
 Synchronous register. Priority: `jump_taken` > `branch_taken` > `pc + 4`.
 Reset address is `nanonpu_pkg::RESET_PC` (default `0x0000_0000`).
 
+**Planned port (NAN-85, not yet in RTL):** `pc_next` (out, 32). This is the
+combinational output of the priority mux above, i.e. the value `pc` takes
+on the next rising edge, and it is held at `RESET_PC` while `rst_n` is low.
+It drives `data_mem`'s fetch port, which needs to see the next PC one edge
+early (§7).
+
 ## 6. Branch unit
 
 `rtl/branch_unit.sv` · `tb/branch_unit`
@@ -183,10 +189,22 @@ rising edge of `clk`. Byte enables derived from `addr[1:0]` + `funct3`; no
 read-modify-write across unrelated bytes. Instruction fetch is always a
 full aligned word — no byte enables on that port.
 
-Known bring-up-phase risk, not solved now: FPGA block-RAM primitives are usually
-synchronous-read. If BRAM inference fights the combinational-read model
-above, the fix is a half-cycle registered address (or a 2-phase clock) at
-integration time, not a change to this port list.
+**Board consequence: memory Plan B is required (NAN-85).** On the Basys 3
+(§9), 64 KiB can't fit in distributed/LUT RAM (~50 KiB on the whole chip),
+so main memory must be block RAM, and block RAM is synchronous-read. The
+combinational timing above is what `rtl/data_mem.sv` implements today, but
+it can't be built on this board. NAN-85 switches it to this timing, which
+keeps the port list (apart from the fetch address source):
+
+| Port | Clock edge | Effect |
+|---|---|---|
+| fetch (`instr_addr` ← `pc_fetch.pc_next`, §5) | rising | BRAM latches the next PC at the moment `pc` updates, so `instr_data` holds the word at `pc` for the whole cycle |
+| data read/write (`addr`, `write_data`) | falling (mid-cycle) | First half: decode, register read, ALU computes `addr`. Falling edge: BRAM latches it (and commits any store). Second half: `read_data` is valid for the regfile write on the next rising edge |
+
+The cost is that each half-cycle must fit real logic, so the CPU clock is
+about 25 MHz, derived from the board's 100 MHz (§9). The final value is set
+by timing closure (PRD NFR-02). The measured speedup is a cycle count, so
+the slower clock doesn't affect the demo.
 
 ## 8. Memory-mapped I/O
 
@@ -222,13 +240,28 @@ free-running 64-bit, increments every clock.
 | rst_btn     | in  | 1     | reset button/switch                  |
 | uart_tx_pin | out | 1     | UART TX to USB-serial bridge         |
 | uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
-| led         | out | TBD   | status LEDs                          |
+| led         | out | TBD (NAN-63; board has 16) | status LEDs     |
 
 Spec-phase scope: blink + UART-echo test only, independent of the CPU core
-(which isn't wired in until the bring-up phase). Board and `led` width are both
-genuinely blocked on picking a physical board (check DSP count against the
-planned NPU array size before committing) — not resolved here; most boards
-expose 4-8 user LEDs, so budget for that range once chosen.
+(which isn't wired in until the bring-up phase).
+
+**Board: Digilent Basys 3, AMD/Xilinx Artix-7 XC7A35T-1CPG236C** (NAN-48).
+Toolchain: Vivado ML Standard (free; covers the 35T).
+
+| Resource | Basys 3 | nanonpu needs | Check |
+|---|---|---|---|
+| DSP48E1 slices | 90 | 1 per int8 MAC: 4×4 = 16, 8×8 = 64 | ✅ An 8×8 array fits with headroom. Final size is NAN-65 (FR-09) |
+| Block RAM | 50 × 36 Kb (1,800 Kb ≈ 225 KiB) | 64 KiB main memory = 16 × 36 Kb blocks | ✅ ~32% used, room for NPU buffers |
+| Distributed (LUT) RAM | ~400 Kb (~50 KiB) | 64 KiB with combinational reads | ❌ Doesn't fit, so memory Plan B (§7, NAN-85) |
+| Oscillator | 100 MHz | CPU clock | CPU runs at ~25 MHz derived from it (§7) |
+| User LEDs | 16 | `led` | Width set in NAN-63 |
+| UART | USB-UART bridge on the programming micro-USB | `uart_tx_pin`/`uart_rx_pin` | ✅ No separate adapter |
+
+Figures are from the Basys 3 reference manual and the 7-series datasheet
+(DS180). The UART divisor is set in NAN-63 using the §8 formula. Clocking
+the UART from 100 MHz gives a divisor of 54, with 0.5% baud error. Clocking
+it from the 25 MHz CPU clock gives 14, with about 3% error, which is
+marginal. So prefer 100 MHz.
 
 ## 10. Software side
 

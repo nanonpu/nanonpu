@@ -84,14 +84,14 @@ their primary area) is `docs/prd.md` §12.
 ## 2. Setup guide
 
 Lighter than a typical project's setup guide — this one needs no cloud
-accounts and no paid APIs (`docs/prd.md` §10). The one open item is the
-FPGA toolchain, which depends on the board NAN-48 picks.
+accounts and no paid APIs (`docs/prd.md` §10). The board is a Digilent
+Basys 3 (NAN-48), so the FPGA toolchain is AMD Vivado.
 
 ### 2.1 Accounts
 
-None required to start. Once NAN-48 picks a board, its vendor's toolchain
-(Vivado for Xilinx, Quartus for Intel/Altera, etc.) may need a free license
-— whoever picks up NAN-48 records that in the ticket.
+None required to start. Hardware bring-up needs a free AMD account to
+download **Vivado ML Standard**. The free edition covers the Basys 3's
+XC7A35T, so no license file is needed (and never commit one).
 
 ### 2.2 Local machine (everyone)
 
@@ -118,8 +118,10 @@ Nothing above is gated on hardware existing — `compiler/quantize/` and
 
 ### 2.4 Sarvesh, Shorya — additionally, for hardware bring-up
 
-- The FPGA board's vendor toolchain (blocked on NAN-48 picking the board).
-- Physical access to the board once it arrives.
+- **Vivado ML Standard** (free) with Digilent's Basys 3 board files.
+- Physical access to the Basys 3. A single micro-USB cable handles
+  programming, power and UART, so you don't need a separate USB-serial
+  adapter.
 
 ### 2.5 Read before building
 
@@ -177,12 +179,13 @@ code. See `docs/prd.md` §13 for the full table.
 ### EP-CPU · CPU Core — [NAN-44](https://sharibmasum.atlassian.net/browse/NAN-44)
 
 #### NAN-48 · Pick target FPGA board (DSP/BRAM budget check)
-- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-sys`, `gate-G0` · Blocked by: none · PRD §3, §9
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-sys`, `gate-G0` · Blocked by: none · **Status: In Progress** · PRD §3, §9
 - Choose the board. Check DSP-slice count against the planned NPU array size and BRAM/SRAM against the 64 KiB main-memory map before committing.
+- **Result:** Digilent Basys 3 (Artix-7 XC7A35T), Vivado. 90 DSPs, enough for an 8×8 int8 array (64). 50 × 36 Kb block RAM, with 64 KiB using about 32%. LUT RAM (~50 KiB) can't hold 64 KiB, so memory Plan B is required. That rework is spun out as NAN-85.
 - **Acceptance:**
-  - [ ] Board chosen and named in `docs/interface_spec.md` §9
-  - [ ] DSP-slice count checked against a sketched NPU array size
-  - [ ] BRAM/SRAM checked against the 64 KiB main-memory map
+  - [x] Board chosen and named in `docs/interface_spec.md` §9
+  - [x] DSP-slice count checked against a sketched NPU array size
+  - [x] BRAM/SRAM checked against the 64 KiB main-memory map
 
 #### NAN-49 · ALU: implement & verify RTL
 - **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §1
@@ -264,7 +267,7 @@ code. See `docs/prd.md` §13 for the full table.
   - [ ] A byte sent over UART is echoed back
 
 #### NAN-60 · FPGA bring-up: wire integrated core into fpga_top, run GCC C program over UART
-- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-sys`, `gate-G2` · Blocked by: NAN-58, NAN-59, NAN-61, NAN-63 · Blocks: NAN-70, NAN-81 · PRD §5 FR-03, §4.1
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-sys`, `gate-G2` · Blocked by: NAN-58, NAN-59, NAN-61, NAN-63, NAN-85 · Blocks: NAN-70, NAN-81 · PRD §5 FR-03, §4.1
 - Wire the integrated, architecturally-tested core into `fpga_top.sv`; run a GCC-compiled C program over UART. **This is P0's "done" condition (closes G2).**
 - **Acceptance:**
   - [ ] Integrated core wired into `fpga_top.sv`
@@ -292,6 +295,15 @@ code. See `docs/prd.md` §13 for the full table.
   - [ ] UART baud divisor computed and recorded
   - [ ] LED width recorded
   - [ ] DRAFT status removed from `docs/interface_spec.md`
+
+#### NAN-85 · data_mem: switch to synchronous-read block RAM (memory Plan B) for Basys 3
+- **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none (found in NAN-48) · Blocks: NAN-60 · PRD §9 memory Plan B, interface_spec §5, §7
+- 64 KiB doesn't fit in the Basys 3's LUT RAM, so main memory must be synchronous-read BRAM. Fetch reads `pc_next` on the rising edge; the data port reads/writes on the falling edge; the CPU clock is ~25 MHz. Best done alongside NAN-57, so the integrated core simulates with real memory timing.
+- **Acceptance:**
+  - [ ] `data_mem.sv` uses sync-read dual-port timing and infers BRAM in Vivado (no LUT-RAM fallback)
+  - [ ] `pc_fetch.sv` exposes `pc_next`, and its testbench covers it
+  - [ ] `tb/data_mem` updated and passing
+  - [ ] `docs/interface_spec.md` §5/§7 and `docs/cpu.md` match what was built
 
 ### EP-NPU · NPU — [NAN-45](https://sharibmasum.atlassian.net/browse/NAN-45)
 
@@ -446,7 +458,7 @@ code. See `docs/prd.md` §13 for the full table.
 
 | Owner | P0 | P1 | P2 | P3 |
 |---|---|---|---|---|
-| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-55, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81 | NAN-69 | — | — |
+| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-55, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81, NAN-85 | NAN-69 | — | — |
 | Shorya | NAN-56, NAN-59 | NAN-64, NAN-65, NAN-67, NAN-68, NAN-70, NAN-82 | NAN-78, NAN-80 | — |
 | Sharib | NAN-51, NAN-54, NAN-61, NAN-62 | NAN-66 | NAN-71, NAN-72, NAN-73, NAN-74, NAN-75, NAN-76, NAN-77, NAN-79, NAN-83 | — |
 | *(unassigned)* | — | — | — | NAN-84 |

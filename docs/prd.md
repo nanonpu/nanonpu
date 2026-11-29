@@ -69,7 +69,7 @@ Each tier is a complete, demoable result on its own — the project can stop aft
 |---|---|---|
 | CPU pipeline style | Single-cycle, non-pipelined RV32I. No forwarding, no hazards to resolve. | Keeps the one-month CPU phase (§11) achievable; a pipeline is a distinct, later project if ever attempted. |
 | Register file semantics | No same-cycle write-then-read forwarding (`docs/interface_spec.md` §2) — decode always sees the previous instruction's committed state. | Correct by construction for single-cycle; adding a bypass mux would be solving a hazard that doesn't exist yet. |
-| Instruction/data memory | One dual-port main-memory block services both instruction fetch and load/store every cycle; both reads are combinational, writes synchronous (`interface_spec.md` §7). | Simplest model for a single-cycle core; the known FPGA BRAM sync-read risk is tracked, not solved, until integration (§10). |
+| Instruction/data memory | One dual-port main-memory block services both instruction fetch and load/store every cycle. On the chosen board this is synchronous-read block RAM: fetch reads the next PC on the rising edge, and load/store uses the falling edge (memory Plan B, §9; `interface_spec.md` §7; NAN-85). | 64 KiB doesn't fit in the Basys 3's LUT RAM, so combinational reads (Plan A) can't be built. Plan B keeps the core single-cycle with no port-list change, at a slower (~25 MHz) clock. |
 | NPU memory access | The NPU reads/writes the **same** main-memory region as the CPU, through the MMIO address space (§8) — no separate NPU-local memory, no DMA engine. | Avoids a second memory design and a coherence story. Bus contention between CPU and NPU is a tracked risk (§10), not assumed away. |
 | NPU control interface | Memory-mapped registers only. **No custom RISC-V opcodes or LLVM backend patches.** | Keeps LLVM's stock RV32I backend usable unmodified — the compiler offloads to the NPU by emitting ordinary volatile loads/stores to known addresses, the same protocol the hand-written driver uses. |
 | Compiler/NPU development target | The compiler, and anyone testing NPU-offload codegen or the hand-written driver, develops and validates against `pyref.py`'s **simulated** NPU register model (§7.3's contract, implemented in software) — not against real NPU RTL. Real hardware is swapped in only at the final sync gate (§7.2, G3/G4). | Decouples compiler work (P2) and driver work (P1) from NPU RTL actually being finished on a board. Both can run the day the register contract (§7.3) is agreed, instead of waiting in series for Shorya's RTL. |
@@ -78,7 +78,7 @@ Each tier is a complete, demoable result on its own — the project can stop aft
 | Compiler frontend scope | The frontend only needs to understand the small set of operations the demo model uses (matmul/conv, bias-add, a couple of activation functions) — it is not a general ML-compiler frontend. | Matches effort to what P2 actually needs; a general frontend is out of scope for this team size and timeline. |
 | Codegen path | Our compiler emits LLVM IR; LLVM's own `llc` lowers that to RV32I assembly; our own `as`/`ld` (prebuilt riscv32-unknown-elf toolchain) assembles and links against `software/linker.ld`. | Reuses a production-grade backend instead of writing our own instruction selector/register allocator — the compiler-experience value is in the frontend and the IR, not in re-deriving `llc`. |
 | Hardware description / verification | SystemVerilog, simulated with Verilator or Icarus Verilog, tested with cocotb (one testbench directory per module, `tb/<module>/`), waveforms in GTKWave. | Already the stack in use for all ten CPU tasks; keep it for the NPU and FPGA-integration phases too. |
-| FPGA board | Not yet chosen. Check DSP-slice count against the planned NPU array size, and SRAM/BRAM against the 64 KiB memory map, before committing. | A genuine open decision (`interface_spec.md` §9), not a stand-in for unfinished design. |
+| FPGA board | Digilent Basys 3 (Artix-7 XC7A35T), Vivado toolchain (NAN-48). 90 DSP slices and 50 × 36 Kb block RAM, checked in `interface_spec.md` §9. | Board already in hand. An 8×8 int8 MAC array (64 DSPs) fits with headroom, and 64 KiB main memory uses about 32% of block RAM. |
 | Toolchain for assembling/linking | Prebuilt `riscv32-unknown-elf` GCC toolchain's `as`/`ld`/`objcopy`, used both to build early test C programs (P0/P1) and as the back end of our own compiler's output (P2). | We are not writing an assembler or linker; that effort buys nothing for the compiler story. |
 
 ---
@@ -261,7 +261,7 @@ A model exported for the compiler frontend (FR-13/FR-14) ships as:
 
 | Stage | Plan A | Plan B | Plan C |
 |---|---|---|---|
-| Instruction/data memory on FPGA | Combinational-read model as specified (`interface_spec.md` §7) | Half-cycle registered address to match synchronous-read BRAM | Explicit 2-phase clock |
+| Instruction/data memory on FPGA | Combinational-read model as specified (`interface_spec.md` §7). **Ruled out on the Basys 3:** 64 KiB doesn't fit in LUT RAM | **Chosen (NAN-85):** half-cycle registered address to match synchronous-read BRAM: fetch on `pc_next` at the rising edge, data port on the falling edge | Explicit 2-phase clock |
 | NPU array sizing | Size chosen against the picked board's DSP count up front | Shrink array (fewer MAC units, more cycles per op) | Drop to a 1D MAC pipeline instead of a 2D systolic array |
 | CPU/NPU memory contention | Simple priority scheme (e.g. CPU always wins, NPU stalls) tested under one contended case | Add a small arbitration FSM with fairness | Give the NPU a short private scratch buffer for one operand to cut contention |
 | Quantization accuracy | Per-tensor int8 post-training quantization | Per-channel scales for the worst-offending layers | Quantization-aware training (laptop-side only, still ships an int8 model) |
@@ -273,10 +273,10 @@ A model exported for the compiler frontend (FR-13/FR-14) ships as:
 **Top risks**
 
 1. **CPU/NPU shared-memory contention** is the one architectural choice (§3) that trades simplicity now for a correctness risk later — it needs its own test case before P1 is called done (FR-12), not just a "seems fine" at integration.
-2. **BRAM inference fighting the combinational-read memory model** (flagged in `interface_spec.md` §7) is the most concrete known FPGA-bring-up risk for the CPU phase.
+2. **BRAM inference fighting the combinational-read memory model** (flagged in `interface_spec.md` §7) is the most concrete known FPGA-bring-up risk for the CPU phase. *Confirmed by the board pick (NAN-48), and now planned work rather than a risk: Plan B, NAN-85.*
 3. **Compiler frontend scope creep** — the temptation to build a more general ML-compiler frontend than the demo needs. FR-14 is deliberately narrow; resist widening it before P2 ships once.
 4. **Quantization accuracy collapse** on a model this small — int8 post-training quantization can hurt more on tiny models than on large ones. Test accuracy on the laptop *before* any FPGA time is spent on a given model.
-5. **Board choice slipping past the point where the NPU array size can still be freely chosen.**
+5. **Board choice slipping past the point where the NPU array size can still be freely chosen.** *Resolved: Basys 3 picked (NAN-48), leaving 90 DSPs for NAN-65 to size against.*
 
 ---
 
@@ -291,7 +291,7 @@ A model exported for the compiler frontend (FR-13/FR-14) ships as:
 | Prebuilt `riscv32-unknown-elf` GCC toolchain | Assembler/linker for every phase; also the P0/P1 C-program compiler before our own compiler exists |
 | LLVM / `llc` (stock RV32I backend) | Codegen target for our compiler's IR output (P2); never patched |
 | PyTorch | Training/loading the demo model, int8 post-training quantization |
-| FPGA board (TBD) | Real hardware target for every tier past P0's simulation stage |
+| Digilent Basys 3 (Artix-7 XC7A35T) + Vivado ML Standard (free) | Real hardware target for every tier past P0's simulation stage |
 | `docs/gpu-ledger.md`-style log (create if any paid compute is used) | Only needed if a cloud GPU is ever rented for training; not expected to be necessary for a model this small |
 
 No paid cloud compute is expected for this project — model training and quantization are small enough to run on a laptop. If that changes, log it the same way the FPGA/board costs would be: one line per session, in a `docs/` ledger, before it happens again.

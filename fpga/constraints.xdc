@@ -1,7 +1,7 @@
 # FPGA pin constraints — placeholder, see docs/interface_spec.md §9.
-# TODO(week 1): fill in once a board is chosen (check DSP count against
-# the planned NPU array size first). Format shown is Xilinx XDC; swap for
-# the target toolchain's format (e.g. Lattice .pcf / .lpf) if different.
+# Board: Digilent Basys 3 (XC7A35T-1CPG236C), picked in NAN-48. Pin values
+# come from Digilent's Basys-3-Master.xdc; filled in by NAN-59 (blink/UART
+# echo). clk_ext is the 100 MHz oscillator.
 
 # set_property PACKAGE_PIN <pin> [get_ports clk_ext]
 # set_property IOSTANDARD LVCMOS33 [get_ports clk_ext]

@@ -25,9 +25,12 @@ bring the result up on a real board.
   bypass mux; there's no hazard to fix in a single-cycle core.
 - **One dual-port memory services both fetch and data.** `data_mem.sv`
   gives the PC its own read port and the load/store path its own
-  read/write port, both combinational reads, synchronous write. This is
-  the simplest model that works for a single-cycle core, but real FPGA
-  BRAM is usually synchronous-read — see Gotchas.
+  read/write port. Today both reads are combinational and writes are
+  synchronous. That can't be built on our board, so it is changing; see
+  Gotchas.
+- **Target board: Digilent Basys 3 (Artix-7 XC7A35T), Vivado.** It has 100 MHz
+  oscillator, 16 LEDs, and USB-UART on the programming cable. Resource
+  check is in `interface_spec.md` §9.
 - **Control is a table, not hand-derived logic.** `control.sv` is one row
   per RV32I instruction; if you're adding an instruction, add a row, don't
   special-case it elsewhere.
@@ -44,12 +47,15 @@ bring the result up on a real board.
 
 ## Gotchas
 
-- **BRAM sync-read risk (unsolved, tracked):** `interface_spec.md` §7 flags
-  that FPGA block RAM is usually synchronous-read, which conflicts with
-  the combinational-read model above. The fix, if needed at integration,
-  is a half-cycle registered address or a 2-phase clock — not a redesign
-  of the port list. Still open as of this writing; update this line with
-  what actually happens once NAN-60/NAN-63 hit it.
+- **BRAM sync-read: confirmed, fix planned (NAN-85).** 64 KiB doesn't fit
+  in the Basys 3's ~50 KiB of LUT RAM, so main memory must be block RAM,
+  which is synchronous-read. The fix is memory Plan B (`interface_spec.md`
+  §7). Fetch latches `pc_fetch.pc_next` on the rising edge, so `instr_data`
+  is valid all cycle. The data port latches `addr` on the falling edge, so
+  `read_data` is valid in the second half before the regfile write. The CPU
+  clock drops to ~25 MHz so each half-cycle fits the logic. The port list
+  is unchanged, apart from the new `pc_next`. Until NAN-85 lands, the RTL
+  still has the old combinational model.
 - The ten modules were built and tested independently — the first time
   they'll actually run together is NAN-57 (integration). Don't assume a
   passing standalone testbench means zero integration surprises.
