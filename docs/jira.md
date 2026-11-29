@@ -244,12 +244,13 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Cycle counter free-running, correct 64-bit increment
 
 #### NAN-57 · Integrate ten modules into one single-cycle core
-- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu` · Blocked by: NAN-49..56 (all ten modules) · Blocks: NAN-58 · PRD §5 FR-02
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu` · Blocked by: NAN-49..56 (all ten modules) · Blocks: NAN-58 · **Status: Done** · PRD §5 FR-02
 - Wire all ten modules into one single-cycle datapath; add any RV32I instruction the per-module testbenches didn't already force into existence.
+- **Result:** `rtl/core.sv` + `tb/core/`. Runs `software/programs/rv32i_selftest.S` (every RV32I instruction, signature checked against Python) and `hello.c` (GCC C over the UART) with no X. Wiring in `interface_spec.md` §11.
 - **Acceptance:**
-  - [ ] All ten modules wired into one single-cycle core
-  - [ ] Any RV32I instruction missing from individual testbenches is added
-  - [ ] Core boots and runs a hand-written program in simulation
+  - [x] All ten modules wired into one single-cycle core
+  - [x] Any RV32I instruction missing from individual testbenches is added
+  - [x] Core boots and runs a hand-written program in simulation
 
 #### NAN-58 · Pass official RISC-V RV32I architectural test suite in simulation
 - **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu`, `gate-G2` · Blocked by: NAN-57, NAN-62 · Blocks: NAN-60 · PRD §5 FR-02, NFR-01

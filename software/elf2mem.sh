@@ -32,14 +32,14 @@ elf="$1"
 out_prefix="$2"
 
 objcopy=""
-for candidate in riscv32-unknown-elf-objcopy riscv64-elf-objcopy; do
+for candidate in riscv32-unknown-elf-objcopy riscv64-unknown-elf-objcopy riscv64-elf-objcopy; do
     if command -v "$candidate" >/dev/null 2>&1; then
         objcopy="$candidate"
         break
     fi
 done
 if [[ -z "$objcopy" ]]; then
-    echo "error: no riscv32-unknown-elf-objcopy or riscv64-elf-objcopy found on PATH" >&2
+    echo "error: no riscv32-unknown-elf-, riscv64-unknown-elf- or riscv64-elf-objcopy found on PATH" >&2
     exit 1
 fi
 

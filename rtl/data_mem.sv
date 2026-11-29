@@ -12,7 +12,8 @@
 import nanonpu_pkg::*;
 
 module data_mem #(
-    parameter int DEPTH_WORDS = 16384  // 64 KiB, matches MAIN_MEM_SIZE / software/linker.ld
+    parameter int    DEPTH_WORDS = 16384, // 64 KiB, matches MAIN_MEM_SIZE / software/linker.ld
+    parameter        INIT_FILE   = ""     // optional $readmemh image (software/elf2mem.sh .hex)
 ) (
     input  logic        clk,
     input  logic [31:0] instr_addr,
@@ -28,6 +29,13 @@ module data_mem #(
     localparam int WORD_IDX_W = $clog2(DEPTH_WORDS);
 
     logic [31:0] mem [DEPTH_WORDS];
+
+    // Program/data image loaded at time 0 (simulation and FPGA bitstream).
+    // Words the image doesn't cover start as zero, not X.
+    initial begin
+        for (int i = 0; i < DEPTH_WORDS; i++) mem[i] = '0;
+        if (INIT_FILE != "") $readmemh(INIT_FILE, mem);
+    end
 
     // Instruction fetch: always a full aligned word, no byte enables.
     assign instr_data = mem[instr_addr[WORD_IDX_W+1:2]];

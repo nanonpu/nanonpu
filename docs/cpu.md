@@ -6,16 +6,20 @@ this doc is the narrative "how it works and why," not the spec itself.
 
 ## What's built right now
 
-All ten CPU-phase tasks have RTL and a passing standalone cocotb testbench:
-ALU, register file, decoder, control unit, PC/fetch, branch unit, data
-memory, and MMIO (UART + cycle counter). None of that is wired together
-yet — there is no integrated core, no architectural-test-suite run, and
-nothing has touched an FPGA. `fpga/build.sh` and `constraints.xdc` exist but
-target only a standalone blink/UART-echo test, not the CPU.
+All ten CPU modules (ALU, register file, decoder, control unit, PC/fetch,
+branch unit, data memory, MMIO with UART + cycle counter) have RTL and a
+standalone cocotb testbench. `rtl/core.sv` wires them into one single-cycle
+RV32I core (NAN-57). In simulation it runs two real programs loaded through
+the ELF → `$readmemh` flow, with no X anywhere:
+- `rv32i_selftest.S` covers every RV32I instruction, checked against Python.
+- `hello.c` is GCC-compiled C through `startup.s` and libgcc, printing over
+  the UART.
 
-Next up (see `docs/jira.md`, NAN-57 onward): wire the ten modules into one
-single-cycle datapath, pass the official RV32I architectural tests, then
-bring the result up on a real board.
+Not done yet:
+- the official architectural test suite (NAN-58, waits on `pyref.py`, NAN-62)
+- block-RAM memory timing (NAN-85)
+- running the core on the board (NAN-60). `fpga_top.sv` is still the
+  standalone blink/UART-echo test.
 
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
@@ -41,8 +45,25 @@ bring the result up on a real board.
   so they write no register or memory and don't touch the PC. `control.sv`
   does this with one `legal` flag that resets everything at the end, not
   per-case cleanup, which was easy to get half right. `fence` falls out as a
-  no-op the same way. `ecall`/`ebreak` are also inert for now; NAN-57/58
-  decide whether they need to halt the sim.
+  no-op the same way. `ecall`/`ebreak` are also inert. Test programs end by
+  spinning on a jump-to-self, which `tb/core` detects, so the sim needs no
+  halt instruction. NAN-58 revisits this if the official suite needs
+  `ecall`.
+- **The core adds glue, not new modules.** Everything the module contracts
+  don't cover lives in `core.sv` as a few muxes decoded from `opcode`, not
+  as new control ports. That covers operand A for `lui`/`auipc`, the
+  `pc_plus4` writeback for jumps, the `is_jal`/`is_jalr` split, and the
+  MMIO-vs-memory select on `mmio.hit`. The full table is in
+  `interface_spec.md` §11.
+- **Defined power-up state.** `regfile` starts all-zero and `data_mem` starts
+  all-zero before `INIT_FILE` loads, matching the FPGA. Otherwise C code that
+  saves an unwritten callee-saved register puts X on the bus. `tb/core`
+  fails on any X in `pc`, the fetched instruction or a writeback.
+- **The core tests are checked against Python, not self-graded.**
+  `rv32i_selftest` stores results to a signature area that the testbench
+  recomputes. A self-checking program with a broken `bne` would "pass" every
+  check. Breaking `auipc` or the jump link value on purpose made `tb/core`
+  fail, as it should.
 
 ## Key files
 
@@ -50,6 +71,12 @@ bring the result up on a real board.
   MMIO address map. Every module imports this; it's the single place an
   encoding is allowed to live.
 - `rtl/<module>.sv` + `tb/<module>/test_<module>.py` — one pair per task.
+- `rtl/core.sv` + `tb/core/` — the integrated core. Run it with
+  `SIM=icarus make all-programs` (or `PROGRAM=hello`). It builds the program
+  first via `software/programs/Makefile`. The core test runs the UART at
+  divisor 1 so printing is fast; `tb/mmio` covers the real 115200 timing.
+- `software/programs/` — `rv32i_selftest.S`, `hello.c`, and the Makefile
+  that turns them into `.hex` images.
 - `software/linker.ld`, `software/startup.s` — match `interface_spec.md`
   §8's address map exactly; if you change the memory map, update both in
   the same commit.
@@ -65,14 +92,9 @@ bring the result up on a real board.
   clock drops to ~25 MHz so each half-cycle fits the logic. The port list
   is unchanged, apart from the new `pc_next`. Until NAN-85 lands, the RTL
   still has the old combinational model.
-- **Control's ports don't cover operand A or the writeback source.**
-  `lui` needs ALU operand A = 0, `auipc` needs A = `pc`, and `jal`/`jalr`
-  write `pc_plus4`. None of that is a control output in §4. NAN-57 has to
-  derive them from `opcode` (or add the ports and update §4). The details
-  are under the §4 table.
 - **MMIO is decoded in `mmio.sv`, not in the core.** `mmio.hit` is the one
-  place that knows which addresses are I/O. NAN-57 muxes `read_data` on it
-  and blocks the `data_mem` write when it's set. The register map (§8) is
+  place that knows which addresses are I/O. `core.sv` muxes `read_data` on
+  it and blocks the `data_mem` write when it's set. The register map (§8) is
   word-aligned: TXDATA/STATUS/RXDATA at `0x1000_0000/4/8`, and the cycle
   counter lo/hi at `0x1000_1000/4`.
 - **UART driver rule: poll `tx_busy` before every TXDATA write.** A write
@@ -84,7 +106,17 @@ bring the result up on a real board.
 - **Sims run in WSL, with Icarus.** Windows has no `make`/`iverilog`. The
   WSL Ubuntu has both, plus cocotb in `~/.cache/rvcourse-venv`. Its
   Verilator (5.020) is too old for cocotb 2 (needs ≥ 5.036), so use
-  `SIM=icarus make` until it's upgraded.
-- The ten modules were built and tested independently — the first time
-  they'll actually run together is NAN-57 (integration). Don't assume a
-  passing standalone testbench means zero integration surprises.
+  `SIM=icarus make` until it's upgraded. The WSL RISC-V compiler is
+  `riscv64-unknown-elf-gcc`, which is multilib, so `-march=rv32i
+  -mabi=ilp32` works.
+- **Shell scripts need LF line endings.** With `core.autocrlf=true`, a
+  Windows checkout gave `*.sh` CRLF endings and bash couldn't run them.
+  `.gitattributes` now forces `*.sh` to LF.
+- **Pass file paths as untyped `parameter`s.** Icarus can't pass a
+  `parameter string` down the hierarchy (`Unable to bind variable`).
+  `core.MEM_INIT_FILE` and `data_mem.INIT_FILE` are untyped for that
+  reason; don't "fix" them to `string`.
+- **`alu` and `pc_fetch` testbenches fail under cocotb 2 on main** (not
+  integration bugs, both RTL work in `tb/core`). The ALU test uses the
+  removed `.value.integer` on a 1-bit signal. One pc_fetch test reads `pc`
+  while it's X during a reset re-assert. Tracked in NAN-86.

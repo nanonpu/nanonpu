@@ -1,0 +1,4 @@
+# Shell scripts run under bash (WSL/Linux) even from a Windows checkout,
+# where core.autocrlf=true would otherwise give them CRLF endings that bash
+# can't parse. Keep them LF everywhere.
+*.sh text eol=lf
