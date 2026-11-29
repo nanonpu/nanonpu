@@ -1,5 +1,5 @@
 """Compiler codegen: internal IR -> LLVM IR — see docs/jira.md NAN-74,
-docs/prd.md FR-15.
+NAN-75, docs/prd.md FR-15, FR-17.
 
 Walks an IRModule (compiler/frontend) and emits textual LLVM IR for a
 single-sample (`M = 1`) inference: each `matmul` becomes a vector-times-
@@ -24,15 +24,34 @@ returns the block name control exits into, so the caller always threads
 blocks explicitly rather than relying on an assumed/implicit predecessor
 name -- the thing that makes hand-written multi-block LLVM IR easy to get
 subtly wrong (a phi's incoming block not actually dominating that edge).
+
+`emit_llvm_ir`'s `mode` argument (NAN-75, FR-17) is the flag that selects
+between MODE_CPU_ONLY (every matmul gets the CPU loop above, regardless
+of what the IR's own `offload` annotation says -- the fallback build used
+for the CPU-only-vs-CPU+NPU speedup comparison, prd.md §4.3 step 5) and
+MODE_CPU_NPU (honor each op's `offload`; NPU-marked matmuls are meant for
+NAN-76's register-poke lowering, which isn't implemented yet -- that mode
+raises a clear CodegenError pointing at NAN-76 rather than silently
+falling back to the CPU loop, same "fail loud, don't guess" rule the rest
+of this frontend/codegen pair already follows).
 """
 
 import pathlib
 import sys
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "frontend"))
-from ir import ARGMAX, BIAS_ADD, MATMUL, RELU, IRModule, OpIR, TensorIR  # noqa: E402
+from ir import ARGMAX, BIAS_ADD, CPU, MATMUL, RELU, IRModule, OpIR, TensorIR  # noqa: E402
 
 FIXED_POINT_SHIFT_BITS = 16
+
+# docs/jira.md NAN-75, docs/prd.md FR-17: a flag selecting whether every
+# NPU-offloadable op gets a CPU-only lowering, or honors the IR's own
+# `offload` annotation (NPU ops going to NAN-76's register-poke codegen).
+# Closed set, like every other "recognized kind" in this compiler --
+# default is cpu_only, since that's the only mode fully implemented today.
+MODE_CPU_ONLY = "cpu_only"
+MODE_CPU_NPU = "cpu_npu"
+KNOWN_MODES = frozenset({MODE_CPU_ONLY, MODE_CPU_NPU})
 
 
 class CodegenError(ValueError):
@@ -67,8 +86,12 @@ def _emit_activation_global(name: str, size: int, dtype: str) -> str:
     return f"{_global_name(name)} = global [{size} x {llvm_ty}] zeroinitializer\n"
 
 
-def _emit_matmul(pred: str, op: OpIR, k: int, n: int) -> tuple[str, str]:
-    """y[j] = sum_k sext(x[k]) * sext(W[k*n+j]) for j in [0,n), k in [0,k).
+def _emit_matmul_cpu(pred: str, op: OpIR, k: int, n: int) -> tuple[str, str]:
+    """The MODE_CPU_ONLY / fallback lowering for a matmul op, regardless of
+    its IR `offload` annotation -- NAN-76 adds the alternative NPU-offload
+    lowering (a register-poke sequence) for MODE_CPU_NPU.
+
+    y[j] = sum_k sext(x[k]) * sext(W[k*n+j]) for j in [0,n), k in [0,k).
     x: i8[k] (op.inputs[0]), W: i8[k*n] (op.weight), y: i32[n] (op.output)."""
     x_ptr = _global_name(op.inputs[0])
     w_ptr = _global_name(op.weight)
@@ -215,11 +238,22 @@ def _emit_argmax(pred: str, name: str, acc_global: str, n: int) -> tuple[str, st
     return ir, f"{p}_end"
 
 
-def emit_llvm_ir(module: IRModule, function_name: str = "infer") -> str:
+def emit_llvm_ir(module: IRModule, function_name: str = "infer", mode: str = MODE_CPU_ONLY) -> str:
     """Emits a full .ll text module: global weight/bias constants, global
     activation buffers (including the model's `input` tensor -- the caller
     writes a test image there before invoking @infer), and one function
-    `define i32 @<function_name>()` returning the predicted class index."""
+    `define i32 @<function_name>()` returning the predicted class index.
+
+    `mode` (docs/prd.md FR-17) selects between MODE_CPU_ONLY (every matmul
+    gets the CPU loop lowering, regardless of its IR `offload` annotation
+    -- the fallback build for the CPU-only-vs-CPU+NPU speedup comparison,
+    prd.md §4.3 step 5) and MODE_CPU_NPU (honor each op's own `offload`:
+    "cpu" ops still get the CPU loop, "npu" ops are meant for NAN-76's
+    register-poke lowering, not yet implemented -- see CodegenError below).
+    """
+    if mode not in KNOWN_MODES:
+        raise CodegenError(f"emit_llvm_ir: unrecognized mode {mode!r}, expected one of {KNOWN_MODES}")
+
     globals_ir = []
     for tensor in module.tensors.values():
         if tensor.data is not None:
@@ -242,7 +276,14 @@ def emit_llvm_ir(module: IRModule, function_name: str = "infer") -> str:
         if op.kind == MATMUL:
             w = module.tensors[op.weight]
             k, n = w.shape
-            ir, pred = _emit_matmul(pred, op, k, n)
+            if mode == MODE_CPU_ONLY or op.offload == CPU:
+                ir, pred = _emit_matmul_cpu(pred, op, k, n)
+            else:
+                raise CodegenError(
+                    f"matmul {op.name!r}: NPU-offload codegen (mode={MODE_CPU_NPU!r}, "
+                    f"offload={op.offload!r}) isn't implemented yet -- see NAN-76. "
+                    f"Use mode={MODE_CPU_ONLY!r} until then."
+                )
             body_blocks.append(ir)
 
         elif op.kind == BIAS_ADD:

@@ -392,11 +392,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Unmodified `llc -mtriple=riscv32` lowers it to RV32I assembly, no manual patching — further verified by compiling, linking, and running the actual binary through `pyref.py`, matching `quantize.py`'s reference on real test images
 
 #### NAN-75 · Compiler: CPU-only fallback codegen path
-- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-74 · Blocks: NAN-77 · PRD §5 FR-17
-- `compiler/codegen/`.
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-74 · Blocks: NAN-77 · **Status: Done** · PRD §5 FR-17
+- `compiler/codegen/codegen.py`'s `mode=` argument (`MODE_CPU_ONLY`/`MODE_CPU_NPU`).
 - **Acceptance:**
-  - [ ] Every NPU-offloadable op has a CPU-only codegen path
-  - [ ] A build flag selects CPU-only vs. CPU+NPU for the same source model
+  - [x] Every NPU-offloadable op has a CPU-only codegen path (`MODE_CPU_ONLY` forces it regardless of the IR's own `offload` annotation)
+  - [x] A build flag selects CPU-only vs. CPU+NPU for the same source model — `MODE_CPU_NPU` honors each op's `offload` and raises a clear "see NAN-76" error for NPU-marked ops until that codegen lands
 
 #### NAN-76 · Compiler: NPU-offload codegen
 - **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler`, `gate-G1` · Blocked by: NAN-74, NAN-64, NAN-66 · Blocks: NAN-77 · PRD §5 FR-16
