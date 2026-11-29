@@ -11,12 +11,15 @@ CFLAGS  := $(ARCH) -O2 -ffreestanding -fno-builtin -Wall -Wextra
 LDFLAGS := $(ARCH) -nostdlib -T ../linker.ld -Wl,--no-warn-rwx-segments
 
 BUILD    := build
-PROGRAMS := rv32i_selftest hello
+PROGRAMS := rv32i_selftest hello npu_driver
 
 all: $(foreach p,$(PROGRAMS),$(BUILD)/$(p).hex)
 
 # Bare-metal assembly: its own _start, no startup.s.
 $(BUILD)/rv32i_selftest.elf: rv32i_selftest.S ../linker.ld | $(BUILD)
+	$(CC) $(ARCH) $(LDFLAGS) $< -o $@
+
+$(BUILD)/npu_driver.elf: npu_driver.S ../linker.ld | $(BUILD)
 	$(CC) $(ARCH) $(LDFLAGS) $< -o $@
 
 # C: startup.s sets sp, zeroes .bss, calls main; libgcc supplies mul/div.
