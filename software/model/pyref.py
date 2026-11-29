@@ -340,6 +340,7 @@ class CpuState:
             m > 0
             and k > 0
             and n > 0
+            and c_addr % 4 == 0
             and in_range(a_addr, m * k)
             and in_range(b_addr, k * n)
             and in_range(c_addr, 4 * m * n)
