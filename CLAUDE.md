@@ -69,7 +69,11 @@ Jira project key: `NAN` — board: https://sharibmasum.atlassian.net/jira/softwa
 - Remote: [github.com/nanonpu/nanonpu](https://github.com/nanonpu/nanonpu)
   (private, under the `nanonpu` org), default branch `main`. Never commit
   directly to `main` — create a feature branch per Jira ticket, named with
-  the ticket key (e.g. `NAN-67-npu-mac-array`).
+  the ticket key (e.g. `NAN-67-npu-mac-array`). Use the Jira key as the
+  prefix. Do not add `codex/` to branch names.
+- Before starting any task or creating its branch, switch to `main` and
+  run `git pull --ff-only origin main`. Create the feature branch from
+  that updated `main`.
 - Keep commits small and focused with clear messages. Open a PR to `main`
   for review/merge; keep PRs scoped to one ticket.
 - Pull/rebase from `main` frequently — multiple people and agents work in

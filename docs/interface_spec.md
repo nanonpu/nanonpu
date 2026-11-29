@@ -251,6 +251,7 @@ Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
 | Main memory   | `MAIN_MEM_BASE` = `0x0000_0000`      | `MAIN_MEM_SIZE` = `0x0001_0000` (64 KiB, 16384 words) |
 | UART          | `MMIO_UART_BASE` = `0x1000_0000`     | `MMIO_UART_SIZE` = 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000`| `MMIO_CYCLE_CNT_SIZE` = 8 B |
+| NPU registers (NAN-64 proposal) | `MMIO_NPU_BASE` = `0x1000_2000` | `MMIO_NPU_SIZE` = 32 B |
 
 Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
 assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
@@ -301,6 +302,49 @@ software must poll `tx_busy` before every TXDATA write.
 Cycle counter: free-running 64-bit, reset to 0, +1 every clock. The two
 halves are separate loads, so a 64-bit read is hi → lo → hi, retried if hi
 changed (the standard `rdcycleh` idiom). There is no latch.
+
+### NPU registers
+
+Proposed in NAN-64 for review by the NPU, compiler, and CPU/MMIO owners.
+Software accesses this block with aligned 32-bit RV32I `lw` and `sw`.
+Reserved bits read zero and writes to them have no effect. The CPU must
+use word accesses even though the input matrices contain bytes.
+
+| Offset | Register | Access | Definition |
+|---|---|---|---|
+| `0x00` | `NPU_CTRL` | R/W | Write bit 0 = 1 to request START. Reads return zero. |
+| `0x04` | `NPU_STATUS` | R | Bit 0 DONE, bit 1 BUSY, bit 2 ERROR. Writes have no effect. |
+| `0x08` | `NPU_SRC_A_ADDR` | R/W | Byte address of matrix A in shared main memory. |
+| `0x0C` | `NPU_SRC_B_ADDR` | R/W | Byte address of matrix B in shared main memory. |
+| `0x10` | `NPU_DST_ADDR` | R/W | Byte address of matrix C in shared main memory, aligned to 4 bytes. |
+| `0x14` | `NPU_DIM_M` | R/W | Unsigned row count of A and C. |
+| `0x18` | `NPU_DIM_K` | R/W | Unsigned column count of A and row count of B. |
+| `0x1C` | `NPU_DIM_N` | R/W | Unsigned column count of B and C. |
+
+- Reset clears every configuration register and all status bits.
+- On START while idle, clear DONE and ERROR and validate the configuration.
+  If valid, latch the configuration and set BUSY. While BUSY, ignore START
+  and configuration writes. Status reads have no side effects.
+- After the final result store is visible to the CPU, clear BUSY and set
+  DONE. DONE stays set until reset or the next START while idle. Software
+  must keep both inputs stable and leave the output buffer to the NPU
+  until it observes completion.
+- A rejected START sets ERROR with DONE and BUSY clear and performs no
+  operand or result memory accesses. ERROR stays set until reset or the
+  next START while idle. Software polls for DONE or ERROR.
+- All dimensions must be positive. The full byte ranges of A (`M*K`
+  bytes), B (`K*N` bytes), and C (`4*M*N` bytes) must fit inside the 64 KiB
+  shared memory window. Range checks use exact arithmetic without address
+  or size wraparound. C must be disjoint from both inputs.
+- Matrices are dense row-major with no padding. A and B contain signed
+  two's-complement int8 values. Each C element is the signed int32 sum of
+  the products for one row and column, stored little-endian. The operation
+  writes fresh sums without reading prior C values or applying requantization.
+
+For example, store bytes `[2, 3]` at `0x100` and `[4, 5]` at
+`0x200`. Set the destination to `0x300` and set `M=1, K=2, N=1`.
+Write START, poll for DONE or ERROR, and on DONE load the word at
+`0x300`. It should be `23` (`17 00 00 00` in hexadecimal byte order).
 
 ## 9. FPGA top level
 
