@@ -31,3 +31,6 @@ results.xml
 *.onnx
 *.ckpt
 *.safetensors
+
+# Downloaded training datasets (re-fetched by compiler/quantize/train.py)
+compiler/quantize/data/
