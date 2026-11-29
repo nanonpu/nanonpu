@@ -6,8 +6,6 @@ and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
 
 ## What's built right now
 
-`compiler/codegen/` is still empty scaffolding.
-
 `compiler/quantize/` has the demo model (NAN-71) and its quantization
 export (NAN-72). `model.py` defines `DigitClassifier`, a two-layer MLP
 (784 → 16 ReLU → 10 logits, argmax = predicted digit) — no conv or
@@ -27,7 +25,22 @@ table — deliberately just a linear chain, not a general dataflow graph,
 since the demo model's op graph has no branches). `frontend.parse(export_dir)`
 validates every op kind, offload target, dtype, and tensor reference as it
 goes — an op or reference this frontend doesn't recognize is a parse
-error, not a best-effort guess. `compiler/codegen/` (NAN-74) is next.
+error, not a best-effort guess.
+
+`compiler/codegen/` (NAN-74) emits LLVM IR from that internal IR:
+`codegen.emit_llvm_ir(module)` walks the op sequence and lowers each
+`matmul` to an integer vector-times-matrix loop (`int8 x int8 -> int32`,
+sign-extended), `bias_add` to an elementwise `i32` add, `relu` to an
+elementwise clamp-at-zero, and the final `argmax` to a reduction — all
+pure integer arithmetic (`prd.md` §3's no-floating-point decision),
+including between-layer requantization, which uses a fixed-point multiply
++ right-shift instead of a float multiply by scale. Verified three ways:
+the emitted IR passes `opt`'s verifier, unmodified `llc -mtriple=riscv32`
+lowers it to RV32I assembly with no backend patching, and — the strongest
+check — the actual compiled, linked, RV32I binary, run through
+`pyref.py`, produces the same predicted digit as `quantize.py`'s own
+quantized reference on real MNIST test images. `compiler/codegen/`'s
+CPU-only-fallback flag (NAN-75) and NPU-offload codegen (NAN-76) are next.
 
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
@@ -94,8 +107,14 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   dataclasses) and `frontend.py` (`parse(export_dir) -> IRModule`,
   NAN-73). `test_frontend.py` covers the real committed export plus a
   synthetic one for every rejection path: `pytest compiler/frontend/`.
-- `compiler/codegen/` — LLVM IR emission (NAN-74), the CPU-only fallback
-  path (NAN-75), and NPU-offload codegen (NAN-76).
+- `compiler/codegen/` — `codegen.py` (`emit_llvm_ir(module) -> str`,
+  NAN-74): LLVM IR emission; `compute_fixed_point_multiplier()` for
+  integer-only requantization. `test_codegen.py` covers IR-validity
+  (`opt`'s verifier, unmodified `llc -mtriple=riscv32`, skipped without
+  LLVM on `PATH`) and a full compile-link-run-through-pyref check against
+  `quantize.py`'s reference on real test images (skipped without a
+  RISC-V toolchain): `pytest compiler/codegen/`. The CPU-only fallback
+  flag (NAN-75) and NPU-offload codegen (NAN-76) build on this.
 - `software/linker.ld` + `software/startup.s` — must match
   `interface_spec.md` §8's address map exactly; edit both in the same
   commit if the memory map ever changes.
@@ -155,3 +174,20 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   resolves to an actual tensor, so a mismatch like this is a parse error,
   not a silent dangling reference. Fixed at the source in `quantize.py`;
   the committed `export/metadata.json` was regenerated.
+- **Hand-written multi-block LLVM IR needs an explicit branch into every
+  block, even "adjacent" ones.** Textual IR has no implicit fallthrough:
+  two labels in a row with no terminator between them is invalid, and
+  `codegen.py`'s first draft hit exactly that between every op's blocks.
+  Fixed by having every `_emit_*` helper's returned text *start* with its
+  own `br label %its_first_block` — that line becomes the previous
+  block's terminator by simple string concatenation, so the caller never
+  has to special-case "is this the first op" or guess a block name.
+- **Bare `rv32i` (no M extension) doesn't mean `mul`/`i64` arithmetic is
+  off the table — it means they become libcalls.** `llc -mtriple=riscv32`
+  lowers an `i32 mul` to a tail call to `__mulsi3` and an `i64 mul` to
+  `__muldi3` rather than inline instructions, which is exactly what "no M
+  extension" is supposed to mean, not a sign the IR is wrong. Both are
+  defined in the riscv32/ilp32 `libgcc.a` the toolchain already ships
+  (`riscv64-elf-gcc -print-libgcc-file-name -march=rv32i -mabi=ilp32`), so
+  linking it in (alongside `startup.s`, same as any other compiled
+  program) is all a consumer of this codegen's output needs to do.
