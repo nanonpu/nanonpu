@@ -1,0 +1,245 @@
+# nanonpu CPU — interface spec (single source of truth)
+
+Status: DRAFT — this is the spec-phase deliverable. Once a section below is
+agreed, every task can be built standalone against it without waiting on any
+other task. Most port tables, widths and timing are settled below; the few
+items still marked TBD (UART baud rate, FPGA board, LED width) are genuinely
+blocked on picking a physical board, not on agreement — everything else is
+ready for review.
+
+This file is the human-readable half of the contract. The code-level half —
+shared encodings that RTL modules actually `import` so they can't drift from
+this doc — lives in [`rtl/nanonpu_pkg.sv`](../rtl/nanonpu_pkg.sv). When you
+change an encoding here, change it there too, in the same commit.
+
+This is the only spec file — port tables and timing for all ten modules, in
+one place, for people building different tasks in parallel to check against.
+
+## Table of contents
+
+1. [ALU](#1-alu)
+2. [Register file](#2-register-file)
+3. [Instruction decoder / immediate generator](#3-instruction-decoder--immediate-generator)
+4. [Control unit](#4-control-unit)
+5. [Program counter / instruction fetch](#5-program-counter--instruction-fetch)
+6. [Branch unit](#6-branch-unit)
+7. [Data memory / load-store unit](#7-data-memory--load-store-unit)
+8. [Memory-mapped I/O](#8-memory-mapped-io)
+9. [FPGA top level](#9-fpga-top-level)
+10. [Software side](#10-software-side)
+
+---
+
+## 1. ALU
+
+`rtl/alu.sv` · `tb/alu`
+
+| Port    | Dir | Width | Description                                       |
+|---------|-----|-------|----------------------------------------------------|
+| a       | in  | 32    | operand A                                           |
+| b       | in  | 32    | operand B                                           |
+| alu_op  | in  | `alu_op_e` (nanonpu_pkg) | operation select              |
+| result  | out | 32    | ALU result                                          |
+| zero    | out | 1     | result == 0                                         |
+
+Combinational, no clock. Shift amount is `b[4:0]`. `alu_op_e` values:
+`ALU_ADD, ALU_SUB, ALU_AND, ALU_OR, ALU_XOR, ALU_SLT, ALU_SLTU, ALU_SLL, ALU_SRL, ALU_SRA`.
+
+## 2. Register file
+
+`rtl/regfile.sv` · `tb/regfile`
+
+| Port     | Dir | Width | Description                   |
+|----------|-----|-------|---------------------------------|
+| clk      | in  | 1     | clock                           |
+| rs1_addr | in  | 5     | read port 1 address             |
+| rs2_addr | in  | 5     | read port 2 address             |
+| rs1_data | out | 32    | read port 1 data                |
+| rs2_data | out | 32    | read port 2 data                |
+| rd_addr  | in  | 5     | write port address              |
+| rd_data  | in  | 32    | write port data                 |
+| rd_we    | in  | 1     | write enable                    |
+
+Reads: async/combinational. Writes: synchronous on `clk` when `rd_we`. `x0`
+is hardwired zero; writes to it are ignored.
+
+**Same-cycle write+read-same-addr: no forwarding.** `rs1_data`/`rs2_data`
+reflect the stored array as of the last clock edge; a write committing this
+same cycle (`rd_we`, `rd_addr` matching `rs1_addr`/`rs2_addr`) is not visible
+until the next cycle. This is correct for a single-cycle (non-pipelined)
+datapath: decode for the current instruction must see the register state
+left by the *previous* instruction's writeback, not its own — e.g. `addi x5,
+x5, 1` reads the old `x5` for the ALU, then writes the new value, which only
+the next instruction's decode observes. No bypass mux needed in `regfile.sv`.
+
+## 3. Instruction decoder / immediate generator
+
+`rtl/decoder.sv` · `tb/decoder`
+
+| Port   | Dir | Width | Description                                 |
+|--------|-----|-------|------------------------------------------------|
+| instr  | in  | 32    | raw instruction word                            |
+| opcode | out | 7     | instr[6:0]                                      |
+| rd     | out | 5     | destination register                            |
+| funct3 | out | 3     | instr[14:12]                                    |
+| rs1    | out | 5     | source register 1                               |
+| rs2    | out | 5     | source register 2                               |
+| funct7 | out | 7     | instr[31:25]                                    |
+| imm    | out | 32    | sign-extended immediate, format-selected        |
+| fmt    | out | `instr_fmt_e` (nanonpu_pkg) | decoded format, for control |
+
+Combinational. `instr_fmt_e`: `FMT_R, FMT_I, FMT_S, FMT_B, FMT_U, FMT_J`.
+Opcode constants (`OPCODE_OP_IMM`, `OPCODE_OP`, `OPCODE_LOAD`, `OPCODE_STORE`,
+`OPCODE_BRANCH`, `OPCODE_JAL`, `OPCODE_JALR`, `OPCODE_LUI`, `OPCODE_AUIPC`)
+live in `nanonpu_pkg.sv` and are shared with the control unit.
+
+## 4. Control unit
+
+`rtl/control.sv` · `tb/control`
+
+| Port       | Dir | Width | Description                                      |
+|------------|-----|-------|-----------------------------------------------------|
+| opcode     | in  | 7     | from decoder                                         |
+| funct3     | in  | 3     | from decoder                                         |
+| funct7     | in  | 7     | from decoder                                         |
+| alu_op     | out | `alu_op_e` | ALU operation select (§1)                       |
+| alu_src_b  | out | 1     | 0 = register, 1 = immediate                          |
+| mem_read   | out | 1     | data memory read enable                              |
+| mem_write  | out | 1     | data memory write enable                             |
+| reg_write  | out | 1     | register file write enable                           |
+| mem_to_reg | out | 1     | writeback source: 0 = ALU result, 1 = memory         |
+| branch     | out | 1     | instruction is a conditional branch                  |
+| jump       | out | 1     | instruction is jal/jalr                              |
+
+Combinational. Source of truth is a table, one row per RV32I instruction.
+
+## 5. Program counter / instruction fetch
+
+`rtl/pc_fetch.sv` · `tb/pc_fetch`
+
+| Port          | Dir | Width | Description                        |
+|---------------|-----|-------|---------------------------------------|
+| clk           | in  | 1     | clock                                   |
+| rst_n         | in  | 1     | active-low reset                        |
+| branch_taken  | in  | 1     | from branch unit                        |
+| branch_target | in  | 32    | from branch unit                        |
+| jump_taken    | in  | 1     | jal/jalr                                |
+| jump_target   | in  | 32    | from branch unit                        |
+| pc            | out | 32    | current PC                              |
+| pc_plus4      | out | 32    | PC + 4                                  |
+
+Synchronous register. Priority: `jump_taken` > `branch_taken` > `pc + 4`.
+Reset address is `nanonpu_pkg::RESET_PC` (default `0x0000_0000`).
+
+## 6. Branch unit
+
+`rtl/branch_unit.sv` · `tb/branch_unit`
+
+| Port         | Dir | Width | Description                                      |
+|--------------|-----|-------|------------------------------------------------------|
+| rs1_data     | in  | 32    | from register file                                     |
+| rs2_data     | in  | 32    | from register file                                     |
+| funct3       | in  | 3     | selects beq/bne/blt/bge/bltu/bgeu                      |
+| pc           | in  | 32    | current PC                                             |
+| imm          | in  | 32    | branch/jal offset, or jalr base                        |
+| is_branch    | in  | 1     | from control unit                                      |
+| is_jal       | in  | 1     | from control unit                                      |
+| is_jalr      | in  | 1     | from control unit                                      |
+| branch_taken | out | 1     | condition result (branch only)                         |
+| target       | out | 32    | computed target address                                |
+
+Combinational. `funct3` encodings (`F3_BEQ, F3_BNE, F3_BLT, F3_BGE, F3_BLTU,
+F3_BGEU`) live in `nanonpu_pkg.sv`. Target = `pc + imm` for branch/jal;
+`(rs1_data + imm) & ~1` for jalr.
+
+## 7. Data memory / load-store unit
+
+`rtl/data_mem.sv` · `tb/data_mem`
+
+This module is "main memory" from §8's address map — it also services
+instruction fetch, since there's no separate instruction-memory task in the
+ten. Two independent accesses happen every cycle: fetch reads `instr_addr`
+(the PC) while the load/store side reads or writes `addr` (the current
+instruction's own memory operand, if any) — model it as a dual-port array
+(1 instruction read port, 1 data read/write port), not a single shared port.
+
+| Port        | Dir | Width | Description                                        |
+|-------------|-----|-------|---------------------------------------------------------|
+| clk         | in  | 1     | clock                                                     |
+| instr_addr  | in  | 32    | fetch address, from `pc_fetch.pc` (§5)                    |
+| instr_data  | out | 32    | fetched instruction word, to decoder (§3)                 |
+| addr        | in  | 32    | byte address, load/store                                  |
+| write_data  | in  | 32    | store data                                                |
+| mem_read    | in  | 1     | load enable                                               |
+| mem_write   | in  | 1     | store enable                                              |
+| funct3      | in  | 3     | size + sign: `F3_BYTE/F3_HALF/F3_WORD/F3_BYTE_U/F3_HALF_U`|
+| read_data   | out | 32    | loaded data, sign/zero-extended                           |
+
+**Timing: both reads combinational, write synchronous.** `instr_data` and
+`read_data` reflect their address inputs with zero added latency (same
+cycle) — required here since this is single-cycle/non-pipelined: there's no
+separate memory stage to absorb a read latency. `mem_write` commits on the
+rising edge of `clk`. Byte enables derived from `addr[1:0]` + `funct3`; no
+read-modify-write across unrelated bytes. Instruction fetch is always a
+full aligned word — no byte enables on that port.
+
+Known bring-up-phase risk, not solved now: FPGA block-RAM primitives are usually
+synchronous-read. If BRAM inference fights the combinational-read model
+above, the fix is a half-cycle registered address (or a 2-phase clock) at
+integration time, not a change to this port list.
+
+## 8. Memory-mapped I/O
+
+`rtl/mmio.sv`, `rtl/uart_tx.sv`, `rtl/uart_rx.sv` · `tb/mmio`
+
+Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
+`software/model/pyref.py` in sync with this table):
+
+| Region        | Base (`nanonpu_pkg` constant)      | Size      |
+|---------------|-------------------------------------|-----------|
+| Main memory   | `MAIN_MEM_BASE` = `0x0000_0000`      | `MAIN_MEM_SIZE` = `0x0001_0000` (64 KiB, 16384 words) |
+| UART          | `MMIO_UART_BASE` = `0x1000_0000`     | `MMIO_UART_SIZE` = 16 B |
+| Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000`| `MMIO_CYCLE_CNT_SIZE` = 8 B |
+
+Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
+assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
+
+Top-level mux ports: `clk, rst_n, addr[31:0], write_data[31:0], mem_read,
+mem_write -> read_data[31:0]`. UART: 8N1, byte-at-a-time, busy/ready status
+bit on tx, data-ready status bit (cleared on read) on rx; baud rate TBD until
+the board's clock is known, but the plan is fixed: target 115200 8N1, divisor
+= `clk_freq_hz / 16 / 115200`, rounded to nearest integer — just a parameter
+once the board is picked, not a new design question. Cycle counter:
+free-running 64-bit, increments every clock.
+
+## 9. FPGA top level
+
+`rtl/fpga_top.sv` · [fpga/](../fpga)
+
+| Port        | Dir | Width | Description                      |
+|-------------|-----|-------|-------------------------------------|
+| clk_ext     | in  | 1     | board oscillator pin                 |
+| rst_btn     | in  | 1     | reset button/switch                  |
+| uart_tx_pin | out | 1     | UART TX to USB-serial bridge         |
+| uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
+| led         | out | TBD   | status LEDs                          |
+
+Spec-phase scope: blink + UART-echo test only, independent of the CPU core
+(which isn't wired in until the bring-up phase). Board and `led` width are both
+genuinely blocked on picking a physical board (check DSP count against the
+planned NPU array size before committing) — not resolved here; most boards
+expose 4-8 user LEDs, so budget for that range once chosen.
+
+## 10. Software side
+
+`software/`
+
+- `linker.ld` — memory layout, must match §8's address map.
+- `startup.s` — sets `sp`, zeroes `.bss`, calls `main`.
+- ELF -> memfile flow — planned approach: `riscv32-unknown-elf-objcopy -O
+  verilog` (or `elf2hex`) to produce a `$readmemh`-compatible file for
+  `data_mem.sv`'s instruction/data array; exact invocation added once the
+  prebuilt toolchain is confirmed, but the mechanism isn't an open question.
+- `model/pyref.py` — RV32I software interpreter, logs every register write
+  for diffing against RTL simulation traces. Must agree with §8's address
+  map for any MMIO reads/writes it models.

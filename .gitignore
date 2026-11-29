@@ -1,0 +1,33 @@
+# OS
+.DS_Store
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+
+# cocotb / RTL simulation
+sim_build/
+*.vcd
+*.fst
+*.wlf
+results.xml
+
+# FPGA vendor tool artifacts
+*.bit
+*.jou
+*.log
+.Xil/
+
+# Secrets / env / licenses
+.env
+.env.*
+*.lic
+
+# Large/raw model weights (small int8 demo export blobs are fine to commit)
+*.pt
+*.pth
+*.onnx
+*.ckpt
+*.safetensors

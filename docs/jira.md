@@ -1,0 +1,480 @@
+# jira.md: Ticket brief for the Jira agent
+
+Companion to **docs/prd.md**. `prd.md` is the source of truth for *what* we
+build (§5's FR-xx are the actual requirements). This file is *who does what,
+how it's broken into tickets, and how to set up* — and it's also the
+human-readable mirror of the live board: [Jira project `NAN`, sprint **THE
+SPRINT**](https://sharibmasum.atlassian.net/jira/software/projects/NAN/boards/36).
+
+**Keep this in sync with Jira**, and with `docs/prd.md` §5's FR numbers —
+every ticket below traces back to one. If you split, reassign, or re-scope a
+ticket in Jira, reflect it here in the same PR, and vice versa.
+
+---
+
+## 0. Instructions for the Jira agent
+
+1. **Connect.** Use the Atlassian connector, site `sharibmasum.atlassian.net`
+   (cloudId `4490dde8-dc85-476f-a7ed-9fd95409134d`), project **`NAN`**. If
+   `NAN` doesn't exist or you can't write to it, stop and ask the human.
+   Don't create a project.
+2. **Find the people.** Account IDs as of this doc (re-resolve by display
+   name via `listJiraIssueAssignableUsers`/`getPeopleInfo` if any of these
+   stop resolving — don't guess):
+
+   | Person | Jira display name | Account ID |
+   |---|---|---|
+   | Sarvesh | Sarvesh Mohan | `712020:f27366c0-643d-4a8e-ada8-969eae4fa4da` |
+   | Shorya | Shoryapahuja26 | `712020:bd366a9c-e684-4ee8-8b45-15fdac41ff4c` |
+   | Sharib | Sharib Masum | `712020:4346ca31-2a3f-4986-a734-b34356f33a63` |
+
+3. **Avoid duplicates.** Before creating any issue, search
+   `project = NAN AND summary ~ "<key phrase>"`. If it exists, skip it and
+   record the existing key.
+4. **Create epics first** (§3), then every ticket in §5 as a **Task** whose
+   `parent` is its epic.
+   - Summary: exactly the title in §5 (no ref prefix — this project's
+     tickets are referenced by Jira key, e.g. `NAN-67`, not a custom ref).
+   - Assignee: the ticket's owner (§5), by account ID.
+   - Priority: P0 → Highest, P1 → High, P2 → Medium, P3 → Low.
+   - Labels: the area label(s) (`area-cpu`, `area-npu`, `area-compiler`,
+     `area-tool`, `area-sys`, `area-demo`) and any `gate-G#` listed in §4.
+   - Size, if useful context (not a Jira field here — no Story Points field
+     is configured on this project; §5's Size column is informal t-shirt
+     sizing for planning, S/M/L).
+   - Description: requirement + **Acceptance criteria** checklist, per §5.
+5. **Link dependencies.** After every issue exists, add a **`Blocks`** link
+   (inward = blocker, outward = blocked) for each pair in a ticket's
+   *Blocked by* list — see §5 and the restated graph in §7. *Soft
+   dependencies* (noted inline, not in *Blocked by*) go in the description
+   only; don't link them.
+6. **Everything lands in sprint "THE SPRINT"** (sprint ID `50`) except the
+   one P3 backlog item (§5, NAN-84), which stays in the backlog. Don't
+   create a new sprint.
+7. **Report back.** Finish with a table of ticket → Jira key → assignee,
+   plus any failures.
+
+**Current sync state (as of this doc's last edit):** all 41 issues (4 epics
++ 37 tasks) exist in Jira with the summary, assignee, area label, and
+description's requirement text below. **Priority and `gate-G#` labels in §5
+are the intended values and are not yet pushed to live Jira** — every issue
+currently sits at the Jira default (Medium, or Low for NAN-84) with only its
+area label(s) set. The **Acceptance criteria** checklists below are also
+not yet in the live descriptions. Push either if asked; until then, treat
+this file as the fuller version and Jira as the leaner one.
+
+---
+
+## 1. Team and areas
+
+| Person | Area | Area label(s) |
+|---|---|---|
+| **Sarvesh** | CPU core: RTL, integration, FPGA bring-up, board selection (`rtl/`) | `area-cpu`, `area-sys` |
+| **Shorya** | NPU: RTL, register interface, driver, FPGA integration (`npu/`) | `area-npu` |
+| **Sharib** | Compiler & toolchain: quantization, frontend, codegen, `pyref.py`, demo (`compiler/`, `software/`) | `area-compiler`, `area-tool` |
+
+Full ownership rationale (including each person's secondary tickets outside
+their primary area) is `docs/prd.md` §12.
+
+---
+
+## 2. Setup guide
+
+Lighter than a typical project's setup guide — this one needs no cloud
+accounts and no paid APIs (`docs/prd.md` §10). The one open item is the
+FPGA toolchain, which depends on the board NAN-48 picks.
+
+### 2.1 Accounts
+
+None required to start. Once NAN-48 picks a board, its vendor's toolchain
+(Vivado for Xilinx, Quartus for Intel/Altera, etc.) may need a free license
+— whoever picks up NAN-48 records that in the ticket.
+
+### 2.2 Local machine (everyone)
+
+- RTL simulator: **Verilator** or **Icarus Verilog**.
+- **cocotb** (`pip install cocotb`) — every testbench under `tb/` uses it.
+- **GTKWave** for waveform debugging.
+- A prebuilt **`riscv32-unknown-elf` GCC toolchain** (assembler/linker for
+  every phase; also the P0/P1 C-program compiler before our own compiler
+  exists).
+- Python 3.11+.
+- A USB-serial adapter and a terminal program (`screen`, `minicom`, PuTTY)
+  for reading UART output once hardware is up.
+
+### 2.3 Sharib — additionally, for compiler work
+
+- **LLVM**, with `llc -mtriple=riscv32` available (stock RV32I backend —
+  never patched; see `docs/prd.md` §3).
+- **PyTorch** (`pip install torch`) for the quantization script and for
+  loading/training the demo model.
+
+Nothing above is gated on hardware existing — `compiler/quantize/` and
+`compiler/frontend/` can start the moment this is installed (`docs/prd.md`
+§7.2).
+
+### 2.4 Sarvesh, Shorya — additionally, for hardware bring-up
+
+- The FPGA board's vendor toolchain (blocked on NAN-48 picking the board).
+- Physical access to the board once it arrives.
+
+### 2.5 Read before building
+
+- **Everyone:** `docs/prd.md` in full, then `docs/interface_spec.md` for
+  whichever module you're building.
+- **Compiler work (Sharib):** additionally `docs/prd.md` §7.3 (the NPU
+  register contract draft) and §8.3 (the quantized model export format)
+  before touching `compiler/`.
+
+### 2.6 Note on git
+
+This repo isn't a git repository yet. Once it is (and pushed to a GitHub
+remote), the branching convention in `CLAUDE.md` applies: one branch per
+ticket, named with the Jira key (e.g. `NAN-67-npu-mac-array`).
+
+---
+
+## 3. Epics
+
+| Epic | Jira key | Owner | Description |
+|---|---|---|---|
+| **CPU Core (P0)** | [NAN-44](https://sharibmasum.atlassian.net/browse/NAN-44) | Sarvesh | Single-cycle RV32I core, built module by module, integrated, and brought up on the FPGA with UART output. Maps to `docs/prd.md` §7.2's "CPU" track. |
+| **NPU (P1)** | [NAN-45](https://sharibmasum.atlassian.net/browse/NAN-45) | Shorya | The MAC/systolic-array accelerator and its memory-mapped register interface, hand-driven and validated. Maps to the "NPU" track. |
+| **Compiler & Toolchain (P2)** | [NAN-46](https://sharibmasum.atlassian.net/browse/NAN-46) | Sharib | Quantization export, frontend, LLVM IR, NPU-offload codegen, CPU-only fallback. Maps to the "Compiler" track. |
+| **Demo & Docs** | [NAN-47](https://sharibmasum.atlassian.net/browse/NAN-47) | shared | The end-to-end demo, the cycle-count benchmark, and keeping `README.md`/`docs/prd.md`/`docs/interface_spec.md`/`docs/jira.md` in sync at each phase close-out. |
+
+Tickets under each epic: see §5, grouped the same way.
+
+---
+
+## 4. Gates
+
+Gates are the only real ordering constraint in this backlog (`docs/prd.md`
+§7.2) — everything else runs in the parallel design/software track. A gate
+passes when every ticket it lists is Done.
+
+| Label | Pass condition | Closed by |
+|---|---|---|
+| `gate-G0` | FPGA board picked | NAN-48 |
+| `gate-G1` | NPU register interface locked into `docs/interface_spec.md` §8 | NAN-64 |
+| `gate-G2` | Integrated CPU core passes architectural tests *and* is up on the FPGA over UART | NAN-58 + NAN-60 |
+| `gate-G3` | NPU RTL simulated and validated, *and* on the real board | NAN-67/68 + NAN-70 |
+| `gate-G4` | Compiler's NPU-offload binary re-validated against real NPU silicon | NAN-78 |
+
+---
+
+## 5. Tickets
+
+Folder paths below reflect the actual repo structure: `rtl/` + `tb/<module>/`
+for the ten CPU modules (Sarvesh's area), `npu/rtl/` + `tb/npu/` for the NPU
+(Shorya's), `compiler/{quantize,frontend,codegen}/` for the compiler
+(Sharib's), `software/{model,programs}/` for shared toolchain/test-program
+code. See `docs/prd.md` §13 for the full table.
+
+### EP-CPU · CPU Core — [NAN-44](https://sharibmasum.atlassian.net/browse/NAN-44)
+
+#### NAN-48 · Pick target FPGA board (DSP/BRAM budget check)
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-sys`, `gate-G0` · Blocked by: none · PRD §3, §9
+- Choose the board. Check DSP-slice count against the planned NPU array size and BRAM/SRAM against the 64 KiB main-memory map before committing.
+- **Acceptance:**
+  - [ ] Board chosen and named in `docs/interface_spec.md` §9
+  - [ ] DSP-slice count checked against a sketched NPU array size
+  - [ ] BRAM/SRAM checked against the 64 KiB main-memory map
+
+#### NAN-49 · ALU: implement & verify RTL
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §1
+- `rtl/alu.sv` + `tb/alu/`. Combinational, `alu_op_e`-selected.
+- **Acceptance:**
+  - [x] RTL implements all `alu_op_e` operations
+  - [x] cocotb testbench covers edge cases + randoms vs. the Python model
+
+#### NAN-50 · Register file: implement & verify RTL
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §2
+- `rtl/regfile.sv` + `tb/regfile/`. Async reads, synchronous write, x0 hardwired zero, no same-cycle write-then-read forwarding.
+- **Acceptance:**
+  - [x] x0 hardwired zero
+  - [x] No same-cycle write-then-read forwarding, verified by the testbench
+
+#### NAN-51 · Decoder/immediate generator: implement & verify RTL
+- **Owner:** Sharib (secondary) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §3
+- `rtl/decoder.sv` + `tb/decoder/`. All six `instr_fmt_e` formats.
+- **Acceptance:**
+  - [x] All six formats (R/I/S/B/U/J) decode correctly
+  - [x] Immediate sign-extension verified for I/S/B/U/J
+
+#### NAN-52 · Control unit: implement & verify RTL
+- **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §4
+- `rtl/control.sv` + `tb/control/`. One row per RV32I instruction.
+- **Acceptance:**
+  - [x] Every opcode/funct3/funct7 combination produces the correct control signals
+  - [x] Table matches `interface_spec.md` §4 exactly
+
+#### NAN-53 · PC / instruction fetch: implement & verify RTL
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §5
+- `rtl/pc_fetch.sv` + `tb/pc_fetch/`. Priority jump > branch > pc+4.
+- **Acceptance:**
+  - [x] Priority `jump_taken` > `branch_taken` > `pc+4` verified
+  - [x] Resets to `RESET_PC`
+
+#### NAN-54 · Branch unit: implement & verify RTL
+- **Owner:** Sharib (secondary) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §6
+- `rtl/branch_unit.sv` + `tb/branch_unit/`.
+- **Acceptance:**
+  - [x] All six branch conditions verified
+  - [x] `jal`/`jalr` target computation matches spec
+
+#### NAN-55 · Data memory / load-store unit: implement & verify RTL
+- **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §7
+- `rtl/data_mem.sv` + `tb/data_mem/`. Dual-port, both reads combinational, write synchronous. The module NAN-69 later arbitrates with the NPU.
+- **Acceptance:**
+  - [x] Dual-port (fetch + data) behavior verified
+  - [x] Both reads combinational, write synchronous, byte enables correct
+
+#### NAN-56 · Memory-mapped I/O (UART + cycle counter): implement & verify RTL
+- **Owner:** Shorya (secondary) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01/FR-04, interface_spec §8
+- `rtl/mmio.sv`, `rtl/uart_tx.sv`, `rtl/uart_rx.sv` + `tb/mmio/`. Shorya owns this because he'll extend it with the NPU register block later (NAN-70).
+- **Acceptance:**
+  - [x] UART 8N1 byte-at-a-time tx/rx verified
+  - [x] Cycle counter free-running, correct 64-bit increment
+
+#### NAN-57 · Integrate ten modules into one single-cycle core
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu` · Blocked by: NAN-49..56 (all ten modules) · Blocks: NAN-58 · PRD §5 FR-02
+- Wire all ten modules into one single-cycle datapath; add any RV32I instruction the per-module testbenches didn't already force into existence.
+- **Acceptance:**
+  - [ ] All ten modules wired into one single-cycle core
+  - [ ] Any RV32I instruction missing from individual testbenches is added
+  - [ ] Core boots and runs a hand-written program in simulation
+
+#### NAN-58 · Pass official RISC-V RV32I architectural test suite in simulation
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu`, `gate-G2` · Blocked by: NAN-57, NAN-62 · Blocks: NAN-60 · PRD §5 FR-02, NFR-01
+- Run the integrated core against the official suite until fully green.
+- **Acceptance:**
+  - [ ] Official RV32I architectural test suite runs clean, no `x`/unknown propagation (NFR-01)
+  - [ ] Any failing test is diagnosed against `pyref.py`'s trace, not guessed at
+
+#### NAN-59 · FPGA top: blink + UART-echo bring-up (independent of CPU core)
+- **Owner:** Shorya · **P0** (Highest) · Size M · Labels: `area-sys`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-60 · PRD §5 FR-03, interface_spec §9
+- `rtl/fpga_top.sv` on the chosen board. Deliberately independent of the CPU core, so it runs in parallel with integration.
+- **Acceptance:**
+  - [ ] Clock/reset brought up on the chosen board
+  - [ ] An LED blinks at a visible rate
+  - [ ] A byte sent over UART is echoed back
+
+#### NAN-60 · FPGA bring-up: wire integrated core into fpga_top, run GCC C program over UART
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-sys`, `gate-G2` · Blocked by: NAN-58, NAN-59, NAN-61, NAN-63 · Blocks: NAN-70, NAN-81 · PRD §5 FR-03, §4.1
+- Wire the integrated, architecturally-tested core into `fpga_top.sv`; run a GCC-compiled C program over UART. **This is P0's "done" condition (closes G2).**
+- **Acceptance:**
+  - [ ] Integrated core wired into `fpga_top.sv`
+  - [ ] A GCC-compiled C program, loaded via the memory-image flow, runs and prints over UART
+
+#### NAN-61 · Software toolchain: linker.ld + startup.s + ELF to memory-image flow
+- **Owner:** Sharib · **P0** (Highest) · Size M · Labels: `area-tool` · Blocked by: none · Blocks: NAN-60 · PRD §5 FR-05, §8.2
+- `software/linker.ld`, `software/startup.s`, and the `objcopy -O verilog`/`elf2hex` flow.
+- **Acceptance:**
+  - [ ] `linker.ld` matches `interface_spec.md` §8's address map exactly
+  - [ ] `startup.s` sets `sp`, zeroes `.bss`, calls `main`
+  - [ ] ELF→memory-image flow scripted and documented
+
+#### NAN-62 · pyref.py: RV32I reference interpreter diffable against RTL sim traces
+- **Owner:** Sharib · **P0** (Highest) · Size M · Labels: `area-tool` · Blocked by: none · Blocks: NAN-58 · PRD §5 FR-06
+- `software/model/pyref.py`.
+- **Acceptance:**
+  - [ ] Interprets every RV32I instruction used by P0/P1 test programs
+  - [ ] Register-write log diffs cleanly against an RTL simulation trace
+
+#### NAN-63 · Finalize interface_spec.md: resolve remaining TBDs
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-60 · interface_spec §8–9
+- UART baud divisor, LED width, DRAFT status.
+- **Acceptance:**
+  - [ ] UART baud divisor computed and recorded
+  - [ ] LED width recorded
+  - [ ] DRAFT status removed from `docs/interface_spec.md`
+
+### EP-NPU · NPU — [NAN-45](https://sharibmasum.atlassian.net/browse/NAN-45)
+
+#### NAN-64 · Design & lock NPU register interface contract (§7.3)
+- **Owner:** Shorya · **P1** (High) · Size M · Labels: `area-npu`, `gate-G1` · Blocked by: none (starts day one) · Blocks: NAN-66, NAN-67, NAN-69, NAN-76 · PRD §5 FR-07, §7.3
+- Control/status/addrs/dims, locked into `docs/interface_spec.md` §8. No custom RISC-V opcode. **Design-only — the ticket that unblocks three other epics on day one.**
+- **Acceptance:**
+  - [ ] Register table agreed and written into `docs/interface_spec.md` §8
+  - [ ] No custom RISC-V opcode introduced
+  - [ ] `docs/prd.md` §7.3 updated to say "locked", not "draft"
+
+#### NAN-65 · Size NPU MAC/systolic array against FPGA DSP budget
+- **Owner:** Shorya · **P1** (High) · Size S · Labels: `area-npu`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-67 · PRD §5 FR-09
+- **Acceptance:**
+  - [ ] Array rows × columns chosen against the board's DSP budget
+  - [ ] Recorded in `docs/interface_spec.md` §9
+
+#### NAN-66 · Extend pyref.py to simulate the NPU register interface
+- **Owner:** Sharib · **P1** (High) · Size M · Labels: `area-npu`, `area-tool`, `gate-G1` · Blocked by: NAN-64 · Blocks: NAN-68, NAN-76 · PRD §5 FR-08
+- The parallelism-enabling ticket — lets the compiler and the driver develop against a software model instead of waiting for real RTL.
+- **Acceptance:**
+  - [ ] `pyref.py` simulates every register in NAN-64's contract
+  - [ ] A test program that pokes the simulated registers produces the expected result
+
+#### NAN-67 · NPU RTL: implement MAC/systolic array
+- **Owner:** Shorya · **P1** (High) · Size L · Labels: `area-npu`, `gate-G1`, `gate-G3` · Blocked by: NAN-64, NAN-65 · Blocks: NAN-68, NAN-70 · PRD §5 FR-10
+- `npu/rtl/` + `tb/npu/`.
+- **Acceptance:**
+  - [ ] MAC/systolic array implemented in `npu/rtl/`
+  - [ ] Reads/writes only the addresses it's told (verified under a "poison the rest of memory" test)
+  - [ ] Passes in simulation against NAN-66's model
+
+#### NAN-68 · NPU driver: hand-written RV32I program + NumPy validation
+- **Owner:** Shorya · **P1** (High) · Size M · Labels: `area-npu` · Blocked by: NAN-66, NAN-67 · Blocks: none · PRD §5 FR-11
+- `software/programs/`.
+- **Acceptance:**
+  - [ ] Hand-written RV32I program drives the NPU through a known matrix multiply
+  - [ ] Result matches NumPy bit-for-bit (int32 accumulation)
+  - [ ] Validated first against NAN-66's simulator, then against NAN-67's real RTL
+
+#### NAN-69 · CPU/NPU shared-memory bus arbitration
+- **Owner:** Sarvesh (secondary) · **P1** (High) · Size M · Labels: `area-npu` · Blocked by: NAN-64, NAN-55 · Blocks: NAN-70 · PRD §5 FR-12
+- Reviewed by Shorya.
+- **Acceptance:**
+  - [ ] Priority scheme defined (who stalls whom)
+  - [ ] Tested under at least one contended case
+
+#### NAN-70 · Integrate NPU RTL into FPGA top + extend MMIO address decode
+- **Owner:** Shorya · **P1** (High) · Size L · Labels: `area-npu`, `area-sys`, `gate-G3` · Blocked by: NAN-67, NAN-69, NAN-60 · Blocks: NAN-78, NAN-80, NAN-82 · PRD §5, interface_spec §9
+- **Acceptance:**
+  - [ ] NPU RTL wired into `fpga_top.sv`
+  - [ ] `mmio.sv`'s address decode extended with the NPU register block
+  - [ ] NAN-68's driver produces the correct result on real hardware
+
+### EP-COMP · Compiler & Toolchain — [NAN-46](https://sharibmasum.atlassian.net/browse/NAN-46)
+
+#### NAN-71 · Pick & prep demo model (digit classifier)
+- **Owner:** Sharib · **P2** (Medium) · Size S · Labels: `area-compiler` · Blocked by: none · Blocks: NAN-72 · PRD §3 (demo workload)
+- Pure laptop work.
+- **Acceptance:**
+  - [ ] Digit-classifier model chosen (MLP or tiny CNN)
+  - [ ] Fits comfortably in the 64 KiB main-memory window alongside the program
+  - [ ] Trained or loaded; float32 baseline accuracy recorded
+
+#### NAN-72 · Int8 post-training quantization + export script
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-tool` · Blocked by: NAN-71 · Blocks: NAN-73 · PRD §5 FR-13, §8.3
+- `compiler/quantize/`.
+- **Acceptance:**
+  - [ ] Per-tensor int8 scale + zero-point computed for every weight/activation tensor
+  - [ ] Exported as flat binary blobs + metadata header matching `docs/prd.md` §8.3
+  - [ ] Quantized accuracy checked against the float32 baseline (NFR-06)
+
+#### NAN-73 · Compiler frontend: parse exported model into internal IR
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-72 · Blocks: NAN-74 · PRD §5 FR-14
+- `compiler/frontend/`. Deliberately narrow (`docs/prd.md` §9, top risk #3).
+- **Acceptance:**
+  - [ ] Parses matmul/conv, bias-add, and the demo's activation functions into the internal IR
+  - [ ] Does not attempt ops outside the demo model's needs
+
+#### NAN-74 · Compiler: emit LLVM IR, lower via stock llc -mtriple=riscv32
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-73 · Blocks: NAN-75, NAN-76 · PRD §5 FR-15
+- `compiler/codegen/`.
+- **Acceptance:**
+  - [ ] Emits valid LLVM IR from the internal IR
+  - [ ] Unmodified `llc -mtriple=riscv32` lowers it to RV32I assembly, no manual patching
+
+#### NAN-75 · Compiler: CPU-only fallback codegen path
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-74 · Blocks: NAN-77 · PRD §5 FR-17
+- `compiler/codegen/`.
+- **Acceptance:**
+  - [ ] Every NPU-offloadable op has a CPU-only codegen path
+  - [ ] A build flag selects CPU-only vs. CPU+NPU for the same source model
+
+#### NAN-76 · Compiler: NPU-offload codegen
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler`, `gate-G1` · Blocked by: NAN-74, NAN-64, NAN-66 · Blocks: NAN-77 · PRD §5 FR-16
+- `compiler/codegen/`.
+- **Acceptance:**
+  - [ ] Every matmul/conv node lowers to NAN-64's register sequence
+  - [ ] Validated against NAN-66's simulator before trusting it on hardware
+
+#### NAN-77 · Validate compiler output against pyref.py end to end
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-75, NAN-76 · Blocks: NAN-78 · PRD §5 FR-18
+- **Acceptance:**
+  - [ ] Both the CPU-only and NPU-offload binaries validated against `pyref.py`
+  - [ ] No binary trusted on FPGA hardware before this passes
+
+#### NAN-78 · Final validation: compiler's NPU-offload binary vs. real NPU RTL on FPGA
+- **Owner:** Shorya (secondary) · **P2** (Medium) · Size M · Labels: `area-compiler`, `area-npu`, `gate-G4` · Blocked by: NAN-77, NAN-70 · Blocks: NAN-79 · PRD §5 FR-19
+- **The one point in the backlog where compiler work actually waits on NPU hardware (closes G4).**
+- **Acceptance:**
+  - [ ] The already-simulator-validated NPU-offload binary re-run against real NPU RTL
+  - [ ] Result matches the simulator's result bit-for-bit
+
+### EP-DEMO · Demo & Docs — [NAN-47](https://sharibmasum.atlassian.net/browse/NAN-47)
+
+#### NAN-79 · End-to-end demo: compiled digit classifier on FPGA
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-demo` · Blocked by: NAN-78 · Blocks: NAN-80, NAN-83, NAN-84 · PRD §5 FR-20, §4.3
+- **Acceptance:**
+  - [ ] Compiled digit classifier runs on the FPGA
+  - [ ] Correct digit printed over UART for a held-out test image
+
+#### NAN-80 · Cycle-count benchmark: CPU-only vs. CPU+NPU speedup
+- **Owner:** Shorya · **P2** (Medium) · Size S · Labels: `area-demo` · Blocked by: NAN-79, NAN-70 · Blocks: none · PRD §5 FR-21, NFR-05
+- **Acceptance:**
+  - [ ] CPU-only and CPU+NPU cycle counts both captured from the same inference
+  - [ ] CPU+NPU is measurably faster, using the §8.2 cycle counter
+
+#### NAN-81 · CPU-phase docs sync
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-demo` · Blocked by: NAN-60 · Blocks: none · PRD §5 FR-22
+- **Acceptance:**
+  - [ ] `README.md`, `docs/prd.md`, `docs/interface_spec.md` match the shipped CPU-phase code
+
+#### NAN-82 · NPU-phase docs sync
+- **Owner:** Shorya · **P1** (High) · Size S · Labels: `area-demo` · Blocked by: NAN-70 · Blocks: none · PRD §5 FR-22
+- **Acceptance:**
+  - [ ] Same three docs updated, including the locked NPU register sub-table
+
+#### NAN-83 · Compiler-phase docs sync
+- **Owner:** Sharib · **P2** (Medium) · Size S · Labels: `area-demo` · Blocked by: NAN-79 · Blocks: none · PRD §5 FR-22
+- **Acceptance:**
+  - [ ] `README.md`, `docs/prd.md`, `docs/jira.md` match the shipped compiler-phase code
+
+#### NAN-84 · (P3 stretch) Robot policy / on-device training demo
+- **Owner:** unassigned (backlog, not in THE SPRINT) · **P3** (Low) · Size L (unscoped) · Labels: `area-demo` · Blocked by: NAN-79 · Blocks: none · PRD §5 FR-23, §2
+- **Acceptance:**
+  - [ ] Only attempted if P2 is demoable end to end
+  - [ ] Either a robot-policy sim loop or an on-device weight-update step, through the same compiler+NPU path as NAN-79
+
+---
+
+## 6. Summary by owner
+
+| Owner | P0 | P1 | P2 | P3 |
+|---|---|---|---|---|
+| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-55, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81 | NAN-69 | — | — |
+| Shorya | NAN-56, NAN-59 | NAN-64, NAN-65, NAN-67, NAN-68, NAN-70, NAN-82 | NAN-78, NAN-80 | — |
+| Sharib | NAN-51, NAN-54, NAN-61, NAN-62 | NAN-66 | NAN-71, NAN-72, NAN-73, NAN-74, NAN-75, NAN-76, NAN-77, NAN-79, NAN-83 | — |
+| *(unassigned)* | — | — | — | NAN-84 |
+
+**Workload (primary + secondary, from `docs/prd.md` §12):** Sarvesh 12,
+Shorya 11, Sharib 14 — close enough that no one is structurally idle while
+waiting on someone else's hardware, with Sharib intentionally highest since
+compiler/toolchain work is explicitly his focus.
+
+**Critical path to G4 (NAN-78) — two independent chains must both land:**
+
+- **Hardware chain:** NAN-48 → NAN-49..56 (parallel) → NAN-57 → NAN-58 → NAN-60 → NAN-65/NAN-67/NAN-69 → NAN-70.
+- **Compiler chain:** NAN-64 → NAN-66 → NAN-71 → NAN-72 → NAN-73 → NAN-74 → (NAN-75, NAN-76) → NAN-77.
+- NAN-78 needs **both** chains' ends (NAN-70 and NAN-77) before it can close; NAN-79/NAN-80 follow.
+
+---
+
+## 7. Gate dependency graph, restated
+
+Straight from `docs/prd.md` §7.2 — the only real ordering constraint in the
+whole backlog:
+
+| Gate | Condition | Tickets it unblocks |
+|---|---|---|
+| G0 | Board picked (NAN-48) | NAN-59, NAN-60, NAN-63, NAN-65 |
+| G1 | NPU register contract locked (NAN-64) | NAN-66, NAN-67, NAN-69, NAN-76 — **all three start the same day, independent of the CPU phase** |
+| G2 | CPU on FPGA (NAN-58 + NAN-60) | NAN-70 moving off simulation onto real hardware |
+| G3 | NPU on FPGA (NAN-67/68 + NAN-70) | NAN-78 |
+| G4 | Compiler validated against real NPU (NAN-78) | NAN-79 onward |
+
+Everything else — NAN-61/62 (toolchain), NAN-71–77 (most of the compiler
+chain), and NAN-64/66 (the NPU contract + its simulator) — runs in the
+**design/software track** and starts whenever its one listed blocker
+clears, regardless of what phase the hardware-integration track is in.
