@@ -230,7 +230,7 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] `jal`/`jalr` target computation matches spec
 
 #### NAN-55 · Data memory / load-store unit: implement & verify RTL
-- **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §7
+- **Owner:** Sharib (reassigned from Sarvesh) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01, interface_spec §7
 - `rtl/data_mem.sv` + `tb/data_mem/`. Dual-port, both reads combinational, write synchronous. The module NAN-69 later arbitrates with the NPU.
 - **Acceptance:**
   - [x] Dual-port (fetch + data) behavior verified
@@ -458,9 +458,9 @@ code. See `docs/prd.md` §13 for the full table.
 
 | Owner | P0 | P1 | P2 | P3 |
 |---|---|---|---|---|
-| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-55, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81, NAN-85 | NAN-69 | — | — |
+| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81, NAN-85 | NAN-69 | — | — |
 | Shorya | NAN-56, NAN-59 | NAN-64, NAN-65, NAN-67, NAN-68, NAN-70, NAN-82 | NAN-78, NAN-80 | — |
-| Sharib | NAN-51, NAN-54, NAN-61, NAN-62 | NAN-66 | NAN-71, NAN-72, NAN-73, NAN-74, NAN-75, NAN-76, NAN-77, NAN-79, NAN-83 | — |
+| Sharib | NAN-51, NAN-54, NAN-55, NAN-61, NAN-62 | NAN-66 | NAN-71, NAN-72, NAN-73, NAN-74, NAN-75, NAN-76, NAN-77, NAN-79, NAN-83 | — |
 | *(unassigned)* | — | — | — | NAN-84 |
 
 **Workload (primary + secondary, from `docs/prd.md` §12):** Sarvesh 12,
