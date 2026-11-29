@@ -22,7 +22,7 @@ widths and timing): [docs/interface_spec.md](docs/interface_spec.md).
 - `tb/` cocotb testbenches, one directory per module (`tb/<cpu-module>/`, `tb/npu/`).
 - `software/` `linker.ld`, `startup.s`, `model/pyref.py` (RV32I + NPU-register reference interpreter), `programs/` (hand-written RV32I test programs).
 - `fpga/` board constraints and build flow.
-- `docs/` `prd.md`, `interface_spec.md`, `jira.md`.
+- `docs/` `prd.md`, `interface_spec.md`, `jira.md`, plus the per-area docs `cpu.md` / `npu.md` / `compiler.md` (PRD §14).
 
 Never commit `.env` files, FPGA-vendor license files, or model weights
 beyond the small int8 blobs the demo actually needs.
@@ -66,9 +66,10 @@ Jira project key: `NAN` — board: https://sharibmasum.atlassian.net/jira/softwa
   most of the project's real risks; check it before improvising one.
 
 ## Git & Collaboration
-- This repo is not yet a git repository. Once it is (and pushed to a
-  GitHub remote): never commit directly to `main`. Create a feature branch
-  per Jira ticket, named with the ticket key (e.g. `NAN-67-npu-mac-array`).
+- Remote: [github.com/nanonpu/nanonpu](https://github.com/nanonpu/nanonpu)
+  (private, under the `nanonpu` org), default branch `main`. Never commit
+  directly to `main` — create a feature branch per Jira ticket, named with
+  the ticket key (e.g. `NAN-67-npu-mac-array`).
 - Keep commits small and focused with clear messages. Open a PR to `main`
   for review/merge; keep PRs scoped to one ticket.
 - Pull/rebase from `main` frequently — multiple people and agents work in
@@ -88,3 +89,8 @@ Jira project key: `NAN` — board: https://sharibmasum.atlassian.net/jira/softwa
   `docs/interface_spec.md`, and `docs/jira.md` should never describe a
   state the repo (or the board) has already moved past. Keep them short and
   factual — no filler.
+- **Per-area docs move with every task, not just at phase boundaries.**
+  Before marking a ticket touching `rtl/`, `npu/`, or `compiler/` Done,
+  update that area's doc (`docs/cpu.md`, `docs/npu.md`, `docs/compiler.md`
+  respectively) in the same commit — what's built, the area-specific design
+  decisions and why, key files, and any gotcha you hit. See PRD §14.

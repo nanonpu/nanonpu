@@ -67,11 +67,14 @@ this file as the fuller version and Jira as the leaner one.
 
 ## 1. Team and areas
 
-| Person | Area | Area label(s) |
-|---|---|---|
-| **Sarvesh** | CPU core: RTL, integration, FPGA bring-up, board selection (`rtl/`) | `area-cpu`, `area-sys` |
-| **Shorya** | NPU: RTL, register interface, driver, FPGA integration (`npu/`) | `area-npu` |
-| **Sharib** | Compiler & toolchain: quantization, frontend, codegen, `pyref.py`, demo (`compiler/`, `software/`) | `area-compiler`, `area-tool` |
+| Person | Area | Area label(s) | Living doc |
+|---|---|---|---|
+| **Sarvesh** | CPU core: RTL, integration, FPGA bring-up, board selection (`rtl/`) | `area-cpu`, `area-sys` | [`docs/cpu.md`](cpu.md) |
+| **Shorya** | NPU: RTL, register interface, driver, FPGA integration (`npu/`) | `area-npu` | [`docs/npu.md`](npu.md) |
+| **Sharib** | Compiler & toolchain: quantization, frontend, codegen, `pyref.py`, demo (`compiler/`, `software/`) | `area-compiler`, `area-tool` | [`docs/compiler.md`](compiler.md) |
+
+Update your area's doc in the same commit as any ticket that touches it —
+not at phase close-out (`docs/prd.md` §14, NFR-09).
 
 Full ownership rationale (including each person's secondary tickets outside
 their primary area) is `docs/prd.md` §12.

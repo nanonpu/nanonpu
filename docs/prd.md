@@ -159,6 +159,7 @@ All of these are targets; measure and record them as each tier completes.
 | NFR-06 | Quantization accuracy: the int8 model's prediction on the demo's test set must not regress below a documented accuracy floor vs. the float32 model — if it does, per-channel scales or quantization-aware training are the fallback (§10), not shipping a degraded demo silently. |
 | NFR-07 | No secrets, cookies, or board-vendor license files committed to git. Pin toolchain versions (RISC-V GCC, LLVM, PyTorch) in a documented setup script so a fresh machine can reproduce the build. |
 | NFR-08 | Documentation: every finished tier has a short, self-contained write-up (what it does, how to reproduce it, what it measured) that someone outside the team can follow without asking a teammate — this is the project's main public artifact besides the code itself. |
+| NFR-09 | Self-documentation: `docs/cpu.md`, `docs/npu.md`, and `docs/compiler.md` exist and are each updated in the same PR as the code they describe (§14) — a reviewer should be able to understand an area from its doc without reading all the code in it. |
 
 ---
 
@@ -336,15 +337,56 @@ Documentation upkeep (FR-22) rotates to whoever's phase just closed out.
 - The design/software track (§7.2) runs in parallel from day one — don't gate FR-07, FR-08, or any of FR-13–FR-18 behind the CPU phase (§11) closing. Only the hardware-integration track (NPU RTL on the real board, FR-19) waits on its gate.
 - `docs/` is updated in the same PR as the code or decision it describes — this file, the README, `interface_spec.md`, and `docs/jira.md` should never describe a state the repo (or the board) has already moved past.
 - `docs/jira.md` mirrors this backlog as real Jira tickets (project `NAN`, sprint **THE SPRINT**). A change to an FR's scope, owner, or blocking relationship here gets reflected there — and vice versa — in the same PR/session.
+- Every area also keeps its own living doc (`docs/cpu.md`, `docs/npu.md`, `docs/compiler.md`) current, on a per-task cadence, not just at phase boundaries — see §14 (NFR-09).
 
 **Repo layout**
 
 | Path | Contents |
 |---|---|
-| `docs/` | `prd.md` (this file), `interface_spec.md` (CPU/MMIO contract), `jira.md` (full backlog, mirrored in Jira project `NAN`) |
+| `docs/` | `prd.md` (this file), `interface_spec.md` (CPU/MMIO contract), `jira.md` (full backlog, mirrored in Jira project `NAN`), `cpu.md` / `npu.md` / `compiler.md` (per-area narrative docs, §14) |
 | `rtl/` | CPU-core SystemVerilog, one file per module, plus `nanonpu_pkg.sv` (shared encodings). Sarvesh's area. |
 | `npu/` | NPU RTL + register-interface sources (`rtl/` subfolder), a separate top-level folder from CPU `rtl/` because it's a separate owner (Shorya). Scaffolded; empty until the register contract (NAN-64) locks. |
 | `compiler/` | The compiler and its quantization script: `quantize/`, `frontend/`, `codegen/`. Sharib's area. Scaffolded; empty until its tickets start (most can start immediately, per §7.2). |
 | `tb/` | cocotb testbenches, one directory per module — `tb/<cpu-module>/` for the ten CPU modules, `tb/npu/` for the NPU once it exists. |
 | `software/` | `linker.ld`, `startup.s`, `model/pyref.py` (RV32I + NPU-register reference interpreter), `programs/` (hand-written RV32I test programs — UART bring-up, the NPU driver). |
 | `fpga/` | Board constraints and build flow |
+
+---
+
+## 14. Self-documentation
+
+Three people are working in parallel across `rtl/`, `npu/`, and `compiler/`
+— nobody should have to read someone else's code to understand what it does
+or why. This is a requirement (NFR-09), not a nice-to-have.
+
+**One living doc per area, in `docs/`:**
+
+| Doc | Owner | Covers |
+|---|---|---|
+| `docs/cpu.md` | Sarvesh | `rtl/`, `tb/<cpu-module>/`, `fpga/`, `software/` |
+| `docs/npu.md` | Shorya | `npu/`, `tb/npu/` |
+| `docs/compiler.md` | Sharib | `compiler/` |
+
+Each doc covers, in plain prose:
+
+- **What's actually built right now** — not an aspirational description of what the area will eventually do.
+- **The key design decisions specific to that area, and why** — project-wide locked decisions already live in §3; only area-specific calls (e.g. a particular FSM shape, a specific codegen trick) go here.
+- **The important files and entry points** — enough that someone can find the right file without grepping the whole folder.
+- **Known gotchas** — workarounds, non-obvious constraints, anything that surprised the person who built it.
+
+**Cadence:** updated in the same PR/commit as the code it describes — not
+batched for later, not deferred to a phase close-out. This is a faster,
+finer-grained cadence than FR-22 (which covers `README.md`/this
+PRD/`interface_spec.md`/`jira.md` at phase boundaries); these three docs
+move with every task that touches their area. A doc that's gone stale is
+worse than no doc at all — if a change makes a line wrong, fix it in the
+same commit rather than leaving a TODO.
+
+These three files are deliberately separate from `docs/interface_spec.md`
+(the binding hardware *contract* — ports, widths, timing) and
+`docs/jira.md` (the ticket backlog): contracts stay contracts, backlog
+stays backlog, and `cpu.md`/`npu.md`/`compiler.md` are the narrative
+"how this works and why" for each area.
+
+**Done condition:** before any ticket touching `rtl/`, `npu/`, or
+`compiler/` is marked Done in Jira, its area's doc reflects the change.
