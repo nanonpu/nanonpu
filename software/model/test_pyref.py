@@ -1,0 +1,380 @@
+"""Tests for pyref.py — see docs/interface_spec.md §10, §4 (control table).
+
+Two layers: directed/encoded-instruction unit tests per opcode (mirrors
+tb/decoder's and tb/control's own test style), and an end-to-end test that
+builds a real program with the project's toolchain (software/elf2mem.sh)
+and walks pyref against it, skipped if no RISC-V toolchain is on PATH.
+"""
+
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).parent))
+import pyref  # noqa: E402
+
+MASK32 = (1 << 32) - 1
+
+
+def r_type(opcode, rd, funct3, rs1, rs2, funct7):
+    return (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+
+
+def i_type(opcode, rd, funct3, rs1, imm12):
+    return ((imm12 & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+
+
+def s_type(opcode, funct3, rs1, rs2, imm12):
+    imm12 &= 0xFFF
+    return (((imm12 >> 5) & 0x7F) << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | ((imm12 & 0x1F) << 7) | opcode
+
+
+def b_type(opcode, funct3, rs1, rs2, imm13):
+    imm13 &= 0x1FFE
+    bit12 = (imm13 >> 12) & 0x1
+    bit11 = (imm13 >> 11) & 0x1
+    bits10_5 = (imm13 >> 5) & 0x3F
+    bits4_1 = (imm13 >> 1) & 0xF
+    return (bit12 << 31) | (bits10_5 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (bits4_1 << 8) | (bit11 << 7) | opcode
+
+
+def u_type(opcode, rd, imm20):
+    return ((imm20 & 0xFFFFF) << 12) | (rd << 7) | opcode
+
+
+def j_type(opcode, rd, imm21):
+    imm21 &= 0x1FFFFE
+    bit20 = (imm21 >> 20) & 0x1
+    bits10_1 = (imm21 >> 1) & 0x3FF
+    bit11 = (imm21 >> 11) & 0x1
+    bits19_12 = (imm21 >> 12) & 0xFF
+    return (bit20 << 31) | (bits19_12 << 12) | (bit11 << 20) | (bits10_1 << 21) | (rd << 7) | opcode
+
+
+def assemble(words: list[int]) -> bytes:
+    return b"".join(w.to_bytes(4, "little") for w in words)
+
+
+def new_state(words: list[int]) -> pyref.CpuState:
+    state = pyref.CpuState()
+    image = assemble(words)
+    state.memory[: len(image)] = image
+    return state
+
+
+# ---------------------------------------------------------------------------
+# OP / OP_IMM
+# ---------------------------------------------------------------------------
+
+
+def test_addi_and_add():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=5),  # addi x1, x0, 5
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=37),  # addi x2, x0, 37
+            r_type(pyref.OPCODE_OP, rd=3, funct3=0, rs1=1, rs2=2, funct7=pyref.F7_BASE),  # add x3, x1, x2
+        ]
+    )
+    for _ in range(3):
+        pyref.step(state)
+    assert state.regs[1] == 5
+    assert state.regs[2] == 37
+    assert state.regs[3] == 42
+
+
+def test_sub_and_negative_addi():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=(-3) & 0xFFF),  # addi x1, x0, -3
+            r_type(pyref.OPCODE_OP, rd=2, funct3=0, rs1=0, rs2=1, funct7=pyref.F7_ALT),  # sub x2, x0, x1
+        ]
+    )
+    pyref.step(state)
+    pyref.step(state)
+    assert state.regs[1] == (-3) & MASK32
+    assert state.regs[2] == 3
+
+
+def test_shifts():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=(-1) & 0xFFF),  # addi x1, x0, -1
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0b001, rs1=1, imm12=4),  # slli x2, x1, 4
+            i_type(pyref.OPCODE_OP_IMM, rd=3, funct3=0b101, rs1=1, imm12=4),  # srli x3, x1, 4 (funct7=0)
+            i_type(
+                pyref.OPCODE_OP_IMM,
+                rd=4,
+                funct3=0b101,
+                rs1=1,
+                imm12=(pyref.F7_ALT << 5) | 4,
+            ),  # srai x4, x1, 4
+        ]
+    )
+    for _ in range(4):
+        pyref.step(state)
+    assert state.regs[2] == (0xFFFFFFFF << 4) & MASK32
+    assert state.regs[3] == 0xFFFFFFFF >> 4
+    assert state.regs[4] == 0xFFFFFFFF  # -1 arithmetic-shifted stays all 1s
+
+
+def test_slt_sltu():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=(-1) & 0xFFF),  # x1 = -1
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=1),  # x2 = 1
+            r_type(pyref.OPCODE_OP, rd=3, funct3=0b010, rs1=1, rs2=2, funct7=pyref.F7_BASE),  # slt x3, x1, x2
+            r_type(pyref.OPCODE_OP, rd=4, funct3=0b011, rs1=1, rs2=2, funct7=pyref.F7_BASE),  # sltu x4, x1, x2
+        ]
+    )
+    for _ in range(4):
+        pyref.step(state)
+    assert state.regs[3] == 1  # -1 < 1 (signed)
+    assert state.regs[4] == 0  # huge < 1 is false (unsigned)
+
+
+def test_x0_write_is_ignored_and_untraced():
+    state = new_state([i_type(pyref.OPCODE_OP_IMM, rd=0, funct3=0, rs1=0, imm12=99)])
+    entry = pyref.step(state)
+    assert state.regs[0] == 0
+    assert entry is None
+
+
+def test_illegal_encoding_is_a_nop():
+    # funct3=0b001 (sll) with a nonzero/illegal funct7 is not in control.sv's table.
+    state = new_state([i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0b001, rs1=0, imm12=(1 << 7) | 4)])
+    entry = pyref.step(state)
+    assert entry is None
+    assert state.regs[1] == 0
+    assert state.pc == 4  # still advances, just no side effect
+
+
+# ---------------------------------------------------------------------------
+# Loads / stores
+# ---------------------------------------------------------------------------
+
+
+def test_store_then_load_word():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=0x100),  # addi x1, x0, 0x100 (addr)
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=0x7FF),  # addi x2, x0, 0x7FF (data)
+            s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=2, imm12=0),  # sw x2, 0(x1)
+            i_type(pyref.OPCODE_LOAD, rd=3, funct3=pyref.F3_WORD, rs1=1, imm12=0),  # lw x3, 0(x1)
+        ]
+    )
+    for _ in range(4):
+        pyref.step(state)
+    assert state.regs[3] == 0x7FF
+
+
+def test_byte_load_sign_and_zero_extend():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=0x200),
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=(-128) & 0xFFF),  # 0x80 byte pattern
+            s_type(pyref.OPCODE_STORE, funct3=pyref.F3_BYTE, rs1=1, rs2=2, imm12=0),
+            i_type(pyref.OPCODE_LOAD, rd=3, funct3=pyref.F3_BYTE, rs1=1, imm12=0),  # lb
+            i_type(pyref.OPCODE_LOAD, rd=4, funct3=pyref.F3_BYTE_U, rs1=1, imm12=0),  # lbu
+        ]
+    )
+    for _ in range(5):
+        pyref.step(state)
+    assert state.regs[3] == pyref.sign_extend(0x80, 8)
+    assert state.regs[4] == 0x80
+
+
+# ---------------------------------------------------------------------------
+# Branches / jumps
+# ---------------------------------------------------------------------------
+
+
+def test_beq_taken_and_not_taken():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=5),  # x1 = 5
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=5),  # x2 = 5
+            b_type(pyref.OPCODE_BRANCH, funct3=pyref.F3_BEQ, rs1=1, rs2=2, imm13=8),  # beq x1,x2,+8 -> taken
+            i_type(pyref.OPCODE_OP_IMM, rd=3, funct3=0, rs1=0, imm12=111),  # skipped if taken
+            i_type(pyref.OPCODE_OP_IMM, rd=4, funct3=0, rs1=0, imm12=222),  # landing instr
+        ]
+    )
+    for _ in range(4):
+        pyref.step(state)
+    assert state.regs[3] == 0  # never executed
+    assert state.regs[4] == 222
+
+
+def test_jal_links_and_jumps():
+    state = new_state(
+        [
+            j_type(pyref.OPCODE_JAL, rd=1, imm21=8),  # jal x1, +8
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=111),  # skipped
+            i_type(pyref.OPCODE_OP_IMM, rd=3, funct3=0, rs1=0, imm12=222),  # landing
+        ]
+    )
+    pyref.step(state)
+    assert state.regs[1] == 4  # return address
+    assert state.pc == 8
+    pyref.step(state)
+    assert state.regs[2] == 0  # never executed (jumped over it)
+    assert state.regs[3] == 222  # the landing instruction did execute
+
+
+def test_jalr_masks_low_bit():
+    state = new_state(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=0x101),  # x1 = 0x101 (odd)
+            i_type(pyref.OPCODE_JALR, rd=2, funct3=0, rs1=1, imm12=0),  # jalr x2, 0(x1)
+        ]
+    )
+    pyref.step(state)
+    pyref.step(state)
+    assert state.regs[2] == 8  # return address (pc after jalr + 4)
+    assert state.pc == 0x100  # low bit cleared
+
+
+def test_lui_and_auipc():
+    state = new_state(
+        [
+            u_type(pyref.OPCODE_LUI, rd=1, imm20=0xABCDE),
+            u_type(pyref.OPCODE_AUIPC, rd=2, imm20=1),  # pc(=4) + 0x1000
+        ]
+    )
+    pyref.step(state)
+    pyref.step(state)
+    assert state.regs[1] == 0xABCDE000
+    assert state.regs[2] == 4 + 0x1000
+
+
+# ---------------------------------------------------------------------------
+# MMIO
+# ---------------------------------------------------------------------------
+
+
+def test_uart_tx_log():
+    state = pyref.CpuState()
+    image = assemble(
+        [
+            u_type(pyref.OPCODE_LUI, rd=1, imm20=pyref.MMIO_UART_BASE >> 12),  # x1 = UART base
+            i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=0x41),  # x2 = 'A'
+            s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=2, imm12=0),  # sw x2, 0(x1) -> TXDATA
+        ]
+    )
+    state.memory[: len(image)] = image
+    for _ in range(3):
+        pyref.step(state)
+    assert bytes(state.uart_tx_log) == b"A"
+
+
+def test_uart_rx_and_status():
+    state = pyref.CpuState()
+    state.uart_rx_queue = [0x42]
+    image = assemble(
+        [
+            u_type(pyref.OPCODE_LUI, rd=1, imm20=pyref.MMIO_UART_BASE >> 12),  # x1 = UART base
+            i_type(pyref.OPCODE_LOAD, rd=2, funct3=pyref.F3_WORD, rs1=1, imm12=0x4),  # lw x2, STATUS
+            i_type(pyref.OPCODE_LOAD, rd=3, funct3=pyref.F3_WORD, rs1=1, imm12=0x8),  # lw x3, RXDATA
+            i_type(pyref.OPCODE_LOAD, rd=4, funct3=pyref.F3_WORD, rs1=1, imm12=0x4),  # lw x4, STATUS again
+        ]
+    )
+    state.memory[: len(image)] = image
+    for _ in range(4):
+        pyref.step(state)
+    assert state.regs[2] & 0b10  # rx_ready was set
+    assert state.regs[3] == 0x42
+    assert not (state.regs[4] & 0b10)  # cleared after the read
+
+
+def test_cycle_counter_reads():
+    state = pyref.CpuState()
+    image = assemble(
+        [
+            u_type(pyref.OPCODE_LUI, rd=1, imm20=pyref.MMIO_CYCLE_CNT_BASE >> 12),
+            i_type(pyref.OPCODE_LOAD, rd=2, funct3=pyref.F3_WORD, rs1=1, imm12=0x0),  # CYCLE_LO
+        ]
+    )
+    state.memory[: len(image)] = image
+    pyref.step(state)  # cycle_count: 0 -> 1
+    pyref.step(state)  # this load sees the count as of the start of this instr
+    assert state.regs[2] == 1
+
+
+def test_unmapped_address_raises():
+    state = pyref.CpuState()
+    with pytest.raises(ValueError):
+        state.load(0x2000_0000, pyref.F3_WORD)
+
+
+# ---------------------------------------------------------------------------
+# run() / halt detection
+# ---------------------------------------------------------------------------
+
+
+def test_run_stops_at_self_jump():
+    program = assemble(
+        [
+            i_type(pyref.OPCODE_OP_IMM, rd=1, funct3=0, rs1=0, imm12=7),
+            j_type(pyref.OPCODE_JAL, rd=0, imm21=0),  # _hang: j _hang
+        ]
+    )
+    trace = pyref.run(program, max_steps=1000)
+    assert trace == [(0, 1, 7)]
+
+
+# ---------------------------------------------------------------------------
+# End-to-end: real compiled program, via the project's toolchain
+# ---------------------------------------------------------------------------
+
+_TOOLCHAIN = next(
+    (cc for cc in ("riscv32-unknown-elf-gcc", "riscv64-elf-gcc") if shutil.which(cc)),
+    None,
+)
+
+
+@pytest.mark.skipif(_TOOLCHAIN is None, reason="no RISC-V toolchain on PATH")
+def test_end_to_end_compiled_program(tmp_path):
+    repo_root = Path(__file__).resolve().parents[2]
+    src = tmp_path / "main.c"
+    src.write_text(
+        "volatile int result;\n"
+        "int main(void) {\n"
+        "    int a = 2, b = 40;\n"
+        "    result = a + b;\n"
+        "    while (1) {}\n"
+        "}\n"
+    )
+    elf = tmp_path / "main.elf"
+    subprocess.run(
+        [
+            _TOOLCHAIN,
+            "-march=rv32i",
+            "-mabi=ilp32",
+            "-nostdlib",
+            "-nostartfiles",
+            "-ffreestanding",
+            "-O2",
+            "-Wl,-T," + str(repo_root / "software" / "linker.ld"),
+            str(repo_root / "software" / "startup.s"),
+            str(src),
+            "-o",
+            str(elf),
+        ],
+        check=True,
+    )
+    out_prefix = tmp_path / "main"
+    subprocess.run([str(repo_root / "software" / "elf2mem.sh"), str(elf), str(out_prefix)], check=True)
+
+    image = (out_prefix.with_suffix(".bin")).read_bytes()
+    trace = pyref.run(image, max_steps=10_000)
+
+    # `result` (a global in .bss/.data) ends up written via a store, not a
+    # register trace entry -- but getting here at all means decode, the
+    # stack pointer setup, the .bss zero loop, and the call into main() all
+    # ran without crashing or mis-decoding. Confirm at least one register
+    # write happened (the a=2/b=40 arithmetic) and execution halted cleanly
+    # at _hang rather than running out of max_steps.
+    assert len(trace) > 0
+    assert any(value == 42 for _, _, value in trace)

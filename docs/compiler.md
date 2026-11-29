@@ -2,16 +2,25 @@
 
 Owner: Sharib. Covers `compiler/` (`quantize/`, `frontend/`, `codegen/`)
 and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
-`elf2mem.sh`, `model/pyref.py`'s NPU-register simulator).
+`elf2mem.sh`, `model/pyref.py`).
 
 ## What's built right now
 
 `compiler/quantize/`, `compiler/frontend/`, and `compiler/codegen/` are
-still empty scaffolding. `software/model/pyref.py` exists as an RV32I
-interpreter (CPU-phase work, NAN-62) but doesn't yet simulate the NPU
-register interface (that's NAN-66, blocked only on NAN-64) — it's also
-still a stub for the RV32I interpreter itself (no fetch/decode/execute
-loop yet).
+still empty scaffolding.
+
+`software/model/pyref.py` (NAN-62, FR-06) is a complete RV32I interpreter:
+every opcode `rtl/control.sv` recognizes (R/I/S/B/U/J, all ALU ops, loads/
+stores with sign/zero extension, branches, jal/jalr, lui/auipc), plus the
+MMIO window (UART TXDATA/STATUS/RXDATA + the 64-bit cycle counter,
+`interface_spec.md` §8). `run()` returns a `(pc, rd, value)` trace of every
+committed register write (x0 writes never appear, matching `regfile.sv`),
+meant to be diffed directly against an RTL simulation trace. An encoding
+`control.sv` doesn't recognize is a silent NOP here too — same as real
+hardware, not a crash. It does **not** yet simulate the NPU register
+interface (that's NAN-66, blocked only on NAN-64) or the official
+riscv-tests tohost/fromhost convention (NAN-58's concern when it
+integrates that suite).
 
 The toolchain plumbing is done (NAN-61, FR-05): `software/linker.ld`
 places `.text`/`.rodata`/`.data`/`.bss` in the 64 KiB RAM region and
@@ -58,6 +67,11 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
 - `software/elf2mem.sh <elf> <out-prefix>` — the ELF→memory-image flow.
   Run it after linking to get `<out-prefix>.bin` (for `pyref.py`) and
   `<out-prefix>.hex` (for `data_mem.sv`).
+- `software/model/pyref.py` — the RV32I reference interpreter.
+  `pyref.run(image_bytes)` returns the register-write trace to diff
+  against RTL sim. `software/model/test_pyref.py` covers every opcode plus
+  a real end-to-end compile-link-convert-interpret round trip (skipped if
+  no RISC-V toolchain is on `PATH`): `pytest software/model/`.
 
 ## Gotchas
 
@@ -77,3 +91,10 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   `-march=rv32i -mabi=ilp32`. `elf2mem.sh` looks for either prefix.
   Whoever sets up `riscv32-unknown-elf-*` proper should confirm the same
   flow still works with it.
+- **An "illegal" encoding is a silent NOP, not an exception.**
+  `rtl/control.sv` drives every side-effect output low for an
+  opcode/funct3/funct7 combination it doesn't recognize (reserved
+  encodings, the M extension, SYSTEM/MISC-MEM) — `pyref.py` matches that
+  exactly (pc+4, no register/memory write, no trace entry) rather than
+  raising, so a test program with a stray illegal word behaves the same
+  way in both places instead of pyref crashing where RTL would just skip it.
