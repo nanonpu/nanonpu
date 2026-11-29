@@ -1,12 +1,21 @@
 # Startup code — see docs/interface_spec.md §10.
-# TODO(week 1): set up sp, zero .bss, call main, then loop forever.
+# Sets up sp, zeroes .bss, calls main, then loops forever.
 
     .section .text.start
     .global _start
 
 _start:
-    # TODO: la sp, _stack_top (once linker.ld defines it)
-    # TODO: zero .bss from _bss_start to _bss_end
+    la sp, _stack_top
+
+    la t0, _bss_start
+    la t1, _bss_end
+1:
+    bge t0, t1, 2f
+    sw zero, 0(t0)
+    addi t0, t0, 4
+    j 1b
+2:
+
     call main
 _hang:
     j _hang

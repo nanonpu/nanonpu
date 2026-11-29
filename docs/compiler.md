@@ -1,15 +1,27 @@
 # Compiler & toolchain
 
 Owner: Sharib. Covers `compiler/` (`quantize/`, `frontend/`, `codegen/`)
-and the toolchain-adjacent parts of `software/` (`model/pyref.py`'s
-NPU-register simulator).
+and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
+`elf2mem.sh`, `model/pyref.py`'s NPU-register simulator).
 
 ## What's built right now
 
-Nothing yet — `compiler/quantize/`, `compiler/frontend/`, and
-`compiler/codegen/` are empty scaffolding. `software/model/pyref.py` exists
-as an RV32I interpreter (CPU-phase work, NAN-62) but doesn't yet simulate
-the NPU register interface (that's NAN-66, blocked only on NAN-64).
+`compiler/quantize/`, `compiler/frontend/`, and `compiler/codegen/` are
+still empty scaffolding. `software/model/pyref.py` exists as an RV32I
+interpreter (CPU-phase work, NAN-62) but doesn't yet simulate the NPU
+register interface (that's NAN-66, blocked only on NAN-64) — it's also
+still a stub for the RV32I interpreter itself (no fetch/decode/execute
+loop yet).
+
+The toolchain plumbing is done (NAN-61, FR-05): `software/linker.ld`
+places `.text`/`.rodata`/`.data`/`.bss` in the 64 KiB RAM region and
+exports `_stack_top`/`_bss_start`/`_bss_end`; `software/startup.s` sets
+`sp`, zeroes `.bss`, and calls `main`; `software/elf2mem.sh` converts a
+linked ELF into both the flat binary `pyref.py` expects and a word-wide
+Verilog hex file for `data_mem.sv`'s eventual `$readmemh` load. Verified
+end to end (compile → link → convert → reload) with a throwaway smoke-test
+program; the real hand-written test programs land in
+`software/programs/` as NAN-60/NAN-68 reach them.
 
 Per `prd.md` §7.2, most of this area doesn't wait on hardware:
 quantization (NAN-71/72) and the frontend/LLVM-IR path (NAN-73/74/75) can
@@ -40,10 +52,28 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   internal IR (NAN-73).
 - `compiler/codegen/` — LLVM IR emission (NAN-74), the CPU-only fallback
   path (NAN-75), and NPU-offload codegen (NAN-76).
+- `software/linker.ld` + `software/startup.s` — must match
+  `interface_spec.md` §8's address map exactly; edit both in the same
+  commit if the memory map ever changes.
+- `software/elf2mem.sh <elf> <out-prefix>` — the ELF→memory-image flow.
+  Run it after linking to get `<out-prefix>.bin` (for `pyref.py`) and
+  `<out-prefix>.hex` (for `data_mem.sv`).
 
 ## Gotchas
 
-- None yet — fills in as NAN-71 onward actually produce code. The first
-  real one is likely to show up around NAN-76 (keeping the register
-  sequence in lock-step with NAN-64's contract); write it down the day it
-  bites, not at phase close-out.
+- **RISC-V small-data sections need explicit linker-script rules.** GCC
+  puts small globals in `.sdata`/`.sbss` (gp-relative addressing), not
+  `.data`/`.bss` — a linker script that only matches `.bss*` silently
+  leaves `.sbss` unzeroed by `startup.s`'s loop. `linker.ld` folds
+  `.sdata*` into `.data` and `.sbss*` into `.bss` so `_bss_start`/
+  `_bss_end` actually cover everything that needs zeroing.
+- **`objcopy -O verilog` defaults to 1 byte per line.** `data_mem.sv`
+  models memory as `logic [31:0] mem [...]` (word-wide), so a byte-wide
+  hex file won't `$readmemh` cleanly into it — `elf2mem.sh` passes
+  `--verilog-data-width 4` to emit one word per line instead.
+- **No `riscv32-unknown-elf-*` toolchain was available on this machine.**
+  Used `riscv64-elf-gcc`/`riscv64-elf-binutils` (Homebrew) instead, which
+  is multilib and produces identical RV32I output via
+  `-march=rv32i -mabi=ilp32`. `elf2mem.sh` looks for either prefix.
+  Whoever sets up `riscv32-unknown-elf-*` proper should confirm the same
+  flow still works with it.
