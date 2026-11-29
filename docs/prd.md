@@ -119,7 +119,7 @@ Ownership below is each FR's primary; it is deliberately mixed across areas so t
 
 | ID | Requirement | Pri | Area | Owner |
 |---|---|---|---|---|
-| FR-01 | The ten CPU modules in `interface_spec.md` (§1–§8) each pass their own cocotb testbench standalone before integration. Split across the team (ALU, regfile, control, PC/fetch, data mem — Sarvesh; decoder, branch unit — Sharib; MMIO/UART/cycle-counter — Shorya) so no one person is a bottleneck on ten modules alone. | P0 | CPU | Sarvesh (+Sharib, Shorya) |
+| FR-01 | The ten CPU modules in `interface_spec.md` (§1–§8) each pass their own cocotb testbench standalone before integration. Split across the team (ALU, regfile, control, PC/fetch, MMIO/UART/cycle-counter — Sarvesh; decoder, branch unit, data mem — Sharib) so no one person is a bottleneck on ten modules alone. | P0 | CPU | Sarvesh (+Sharib, Shorya) |
 | FR-02 | The integrated single-cycle core passes the official RISC-V RV32I architectural test suite in simulation. | P0 | CPU | Sarvesh |
 | FR-03 | `fpga_top.sv` brings the integrated core onto the chosen board; a GCC-compiled C program loaded via the memory-image flow (§4.1) runs and prints over UART. The board's blink/UART-echo bring-up itself is independent of the CPU core (`interface_spec.md` §9) and runs in parallel, earlier. | P0 | SYS | Sarvesh (blink/echo: Shorya) |
 | FR-04 | The cycle counter (`MMIO_CYCLE_CNT_BASE`, §8.2) is free-running, 64-bit, and readable by a running program without stalling it. | P0 | CPU | Sarvesh |
@@ -320,7 +320,7 @@ Three people, three primary areas, each with secondary tickets in another area s
 | Person | Primary | Secondary |
 |---|---|---|
 | **Sarvesh** | CPU core: most of the ten modules in `interface_spec.md`, the integrated single-cycle datapath, the RISC-V architectural test suite pass, FPGA top-level integration and timing closure, FPGA board selection (FR-01–FR-04). | CPU/NPU bus arbitration (FR-12) — natural fit since he owns the CPU's memory module it's arbitrating into. |
-| **Shorya** | NPU: MAC/systolic array RTL, the NPU's memory-mapped register interface (§7.3, FR-07), NPU sizing (FR-09), the hand-written driver and its hardware-side validation (FR-10/FR-11), the cycle-count benchmark write-up (FR-21). | Two CPU modules — MMIO/UART/cycle-counter (FR-01) and the FPGA blink/UART-echo bring-up (FR-03) — both of which he'll extend with NPU registers later anyway; final compiler-vs-real-NPU validation (FR-19). |
+| **Shorya** | NPU: MAC/systolic array RTL, the NPU's memory-mapped register interface (§7.3, FR-07), NPU sizing (FR-09), the hand-written driver and its hardware-side validation (FR-10/FR-11), the cycle-count benchmark write-up (FR-21). | The FPGA blink/UART-echo bring-up (FR-03), and extending Sarvesh's MMIO block (NAN-56) with the NPU registers later; final compiler-vs-real-NPU validation (FR-19). |
 | **Sharib** | Compiler and toolchain, end to end: the quantization export pipeline, the compiler frontend, LLVM IR generation, integration with LLVM's stock RV32I backend, the compiler's NPU-offload codegen (must match Shorya's FR-07 contract), the CPU-only fallback path, `pyref.py` (including its NPU-register simulator, FR-08) and the ELF→memory-image toolchain, and the end-to-end demo (FR-05, FR-06, FR-08, FR-13–FR-18, FR-20). | Two CPU modules — decoder and branch unit (FR-01). |
 
 Documentation upkeep (FR-22) rotates to whoever's phase just closed out.

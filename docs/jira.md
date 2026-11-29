@@ -237,8 +237,8 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Both reads combinational, write synchronous, byte enables correct
 
 #### NAN-56 · Memory-mapped I/O (UART + cycle counter): implement & verify RTL
-- **Owner:** Shorya (secondary) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01/FR-04, interface_spec §8
-- `rtl/mmio.sv`, `rtl/uart_tx.sv`, `rtl/uart_rx.sv` + `tb/mmio/`. Shorya owns this because he'll extend it with the NPU register block later (NAN-70).
+- **Owner:** Sarvesh (reassigned from Shorya) · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none · **Status: Done** · PRD §5 FR-01/FR-04, interface_spec §8
+- `rtl/mmio.sv`, `rtl/uart_tx.sv`, `rtl/uart_rx.sv` + `tb/mmio/`. Shorya still extends it with the NPU register block later (NAN-70). The register map is in interface_spec §8.
 - **Acceptance:**
   - [x] UART 8N1 byte-at-a-time tx/rx verified
   - [x] Cycle counter free-running, correct 64-bit increment
@@ -458,8 +458,8 @@ code. See `docs/prd.md` §13 for the full table.
 
 | Owner | P0 | P1 | P2 | P3 |
 |---|---|---|---|---|
-| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81, NAN-85 | NAN-69 | — | — |
-| Shorya | NAN-56, NAN-59 | NAN-64, NAN-65, NAN-67, NAN-68, NAN-70, NAN-82 | NAN-78, NAN-80 | — |
+| Sarvesh | NAN-48, NAN-49, NAN-50, NAN-52, NAN-53, NAN-56, NAN-57, NAN-58, NAN-60, NAN-63, NAN-81, NAN-85 | NAN-69 | — | — |
+| Shorya | NAN-59 | NAN-64, NAN-65, NAN-67, NAN-68, NAN-70, NAN-82 | NAN-78, NAN-80 | — |
 | Sharib | NAN-51, NAN-54, NAN-55, NAN-61, NAN-62 | NAN-66 | NAN-71, NAN-72, NAN-73, NAN-74, NAN-75, NAN-76, NAN-77, NAN-79, NAN-83 | — |
 | *(unassigned)* | — | — | — | NAN-84 |
 

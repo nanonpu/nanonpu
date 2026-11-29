@@ -1,23 +1,46 @@
-// Memory-mapped I/O: address decode routing to memory, UART, and cycle counter.
-// Address map (MMIO_UART_BASE, MMIO_CYCLE_CNT_BASE, ...) is defined once in
-// nanonpu_pkg.sv — see docs/interface_spec.md §8 for the full map, and keep
-// software/linker.ld and software/model/pyref.py in sync with it.
-// TODO(week 1): implement the decode + mux.
+// Memory-mapped I/O: UART + 64-bit cycle counter. See docs/interface_spec.md
+// §8 for the address map and register layout; the bases and sizes come from
+// nanonpu_pkg.sv. `hit` tells the core this access belongs to MMIO, not main
+// memory: take read_data from here and don't write data_mem.
+//
+// Registers are word-aligned and addr[1:0] is ignored. read_data depends only
+// on addr; side effects (send a byte, clear rx_ready) happen on the clock
+// edge that ends a mem_write / mem_read cycle.
 
 import nanonpu_pkg::*;
 
-module mmio (
+module mmio #(
+    parameter int CLK_FREQ_HZ = 100_000_000,
+    parameter int BAUD_RATE   = 115_200
+) (
     input  logic        clk,
     input  logic        rst_n,
     input  logic [31:0] addr,
     input  logic [31:0] write_data,
     input  logic        mem_read,
     input  logic        mem_write,
-    output logic [31:0] read_data
+    output logic [31:0] read_data,
+    output logic        hit,
+    output logic        uart_tx,
+    input  logic        uart_rx
 );
 
-    // TODO: decode addr into {main memory, uart, cycle counter} and mux reads
-    // using MMIO_UART_BASE/MMIO_UART_SIZE and MMIO_CYCLE_CNT_BASE/MMIO_CYCLE_CNT_SIZE.
+    // Word index inside each region.
+    localparam logic [1:0] UART_TXDATA = 2'd0; // +0x0  W: send write_data[7:0]
+    localparam logic [1:0] UART_STATUS = 2'd1; // +0x4  R: {rx_ready, tx_busy}
+    localparam logic [1:0] UART_RXDATA = 2'd2; // +0x8  R: received byte, clears rx_ready
+    localparam logic       CYCLE_LO    = 1'b0; // +0x0  R: cycle_count[31:0]
+    localparam logic       CYCLE_HI    = 1'b1; // +0x4  R: cycle_count[63:32]
+
+    logic [31:0] uart_off, cycle_off;
+    logic        uart_sel, cycle_sel;
+
+    assign uart_off  = addr - MMIO_UART_BASE;
+    assign cycle_off = addr - MMIO_CYCLE_CNT_BASE;
+    assign uart_sel  = (uart_off  < MMIO_UART_SIZE);
+    assign cycle_sel = (cycle_off < MMIO_CYCLE_CNT_SIZE);
+    assign hit       = uart_sel || cycle_sel;
+
     logic [63:0] cycle_count;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -25,6 +48,42 @@ module mmio (
         else        cycle_count <= cycle_count + 64'd1;
     end
 
-    assign read_data = '0;
+    logic       tx_start, tx_busy;
+    logic       rx_ack, rx_ready;
+    logic [7:0] rx_data;
+
+    assign tx_start = mem_write && uart_sel && (uart_off[3:2] == UART_TXDATA);
+    assign rx_ack   = mem_read  && uart_sel && (uart_off[3:2] == UART_RXDATA);
+
+    uart_tx #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) u_tx (
+        .clk   (clk),
+        .rst_n (rst_n),
+        .data  (write_data[7:0]),
+        .start (tx_start),
+        .busy  (tx_busy),
+        .tx    (uart_tx)
+    );
+
+    uart_rx #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) u_rx (
+        .clk           (clk),
+        .rst_n         (rst_n),
+        .rx            (uart_rx),
+        .data          (rx_data),
+        .data_ready    (rx_ready),
+        .data_read_ack (rx_ack)
+    );
+
+    always_comb begin
+        read_data = '0;
+        if (uart_sel) begin
+            unique case (uart_off[3:2])
+                UART_STATUS: read_data = {30'b0, rx_ready, tx_busy};
+                UART_RXDATA: read_data = {24'b0, rx_data};
+                default:     read_data = '0;
+            endcase
+        end else if (cycle_sel) begin
+            read_data = (cycle_off[2] == CYCLE_HI) ? cycle_count[63:32] : cycle_count[31:0];
+        end
+    end
 
 endmodule

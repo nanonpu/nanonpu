@@ -70,6 +70,17 @@ bring the result up on a real board.
   write `pc_plus4`. None of that is a control output in §4. NAN-57 has to
   derive them from `opcode` (or add the ports and update §4). The details
   are under the §4 table.
+- **MMIO is decoded in `mmio.sv`, not in the core.** `mmio.hit` is the one
+  place that knows which addresses are I/O. NAN-57 muxes `read_data` on it
+  and blocks the `data_mem` write when it's set. The register map (§8) is
+  word-aligned: TXDATA/STATUS/RXDATA at `0x1000_0000/4/8`, and the cycle
+  counter lo/hi at `0x1000_1000/4`.
+- **UART driver rule: poll `tx_busy` before every TXDATA write.** A write
+  while busy is dropped silently. `rx_ready` rises mid stop bit, so a "byte
+  arrived → echo it" loop that skips the poll loses bytes. The MMIO
+  testbench hit exactly this in its loopback test. The UART's bit period
+  is 16 × the §8 divisor (864 clocks at 100 MHz/115200), shared by
+  `uart_tx.sv` and `uart_rx.sv`.
 - **Sims run in WSL, with Icarus.** Windows has no `make`/`iverilog`. The
   WSL Ubuntu has both, plus cocotb in `~/.cache/rvcourse-venv`. Its
   Verilator (5.020) is too old for cocotb 2 (needs ≥ 5.036), so use
