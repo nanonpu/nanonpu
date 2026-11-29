@@ -13,6 +13,14 @@ module regfile (
 
     logic [31:0] regs [32];
 
+    // Defined power-up state: all registers 0, as the FPGA flops start. Without
+    // it, a register read before its first write is X in simulation (e.g. C
+    // code saving and restoring a callee-saved register on the stack) while
+    // hardware sees 0, and the X spreads (PRD NFR-01).
+    initial begin
+        for (int i = 0; i < 32; i++) regs[i] = '0;
+    end
+
     // Async/combinational reads straight from the stored array. x0 is
     // wired to zero here rather than in the array, so a write to x0 (below)
     // never has to be special-cased on the read side.

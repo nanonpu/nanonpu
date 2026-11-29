@@ -10,15 +10,20 @@ MEMORY
 
 SECTIONS
 {
-    .text : { *(.text*) } > RAM
-    .rodata : { *(.rodata*) *(.srodata*) } > RAM
-    .data : { *(.data*) *(.sdata*) } > RAM
+    /* Every section starts and ends word-aligned: elf2mem.sh emits one
+     * 32-bit word per line (--verilog-data-width 4), which only lines up
+     * with data_mem's word array when section boundaries are multiples of
+     * 4, and startup.s zeroes .bss a word at a time. */
+    .text : { *(.text.start) *(.text*) . = ALIGN(4); } > RAM
+    .rodata : { *(.rodata*) *(.srodata*) . = ALIGN(4); } > RAM
+    .data : { *(.data*) *(.sdata*) . = ALIGN(4); } > RAM
 
     /* .sbss is RISC-V's gp-relative small-data BSS (GCC puts small
      * uninitialized globals here instead of .bss) — it must be captured in
      * the same zeroed range as .bss, or startup.s's zero loop misses it. */
+    . = ALIGN(4);
     _bss_start = .;
-    .bss : { *(.bss*) *(.sbss*) *(COMMON) } > RAM
+    .bss : { *(.bss*) *(.sbss*) *(COMMON) . = ALIGN(4); } > RAM
     _bss_end = .;
 
     /* Stack grows down from the top of RAM; startup.s points sp here. */

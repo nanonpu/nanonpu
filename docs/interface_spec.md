@@ -27,6 +27,7 @@ one place, for people building different tasks in parallel to check against.
 8. [Memory-mapped I/O](#8-memory-mapped-io)
 9. [FPGA top level](#9-fpga-top-level)
 10. [Software side](#10-software-side)
+11. [Integrated core](#11-integrated-core)
 
 ---
 
@@ -71,6 +72,11 @@ datapath: decode for the current instruction must see the register state
 left by the *previous* instruction's writeback, not its own — e.g. `addi x5,
 x5, 1` reads the old `x5` for the ALU, then writes the new value, which only
 the next instruction's decode observes. No bypass mux needed in `regfile.sv`.
+
+**Power-up state: every register is 0.** That's what the FPGA flops start
+at, and the `initial` block makes simulation agree. Without it, C code that
+saves and restores a callee-saved register before ever writing it spreads X
+through the sim, which NAN-57 hit.
 
 ## 3. Instruction decoder / immediate generator
 
@@ -137,14 +143,10 @@ opcode/funct3/funct7 combination (2^17) against an independent copy of it.
 RV32I doesn't define (including the M extension's `0000001`), `fence`
 (a no-op in a single-cycle core) and `ecall`/`ebreak`.
 
-**Left to the datapath (NAN-57), decoded from `opcode` there.** These ports
-don't carry everything a full single-cycle core needs. These are the gaps:
-- ALU operand A is `rs1` by default, `0` for `lui`, and `pc` for `auipc`.
-- Writeback for `jal`/`jalr` is `pc_plus4`, not the ALU result.
-- The branch unit's `is_jal`/`is_jalr` (§6) is `jump` split by opcode.
-
-NAN-57 either adds these as control outputs or derives them in the top level.
-Adding them as outputs means changing this table in the same PR.
+**Decoded in the core, not here.** These ports don't cover ALU operand A
+(`0` for `lui`, `pc` for `auipc`), the `jal`/`jalr` writeback (`pc_plus4`), or
+the branch unit's `is_jal`/`is_jalr`. `rtl/core.sv` derives all three from
+`opcode` (§11), so this table stays as it is.
 
 ## 5. Program counter / instruction fetch
 
@@ -221,6 +223,12 @@ separate memory stage to absorb a read latency. `mem_write` commits on the
 rising edge of `clk`. Byte enables derived from `addr[1:0]` + `funct3`; no
 read-modify-write across unrelated bytes. Instruction fetch is always a
 full aligned word — no byte enables on that port.
+
+**Initial contents:** parameter `INIT_FILE` (default `""`). Memory starts at
+all zeros; if `INIT_FILE` is set, `$readmemh` loads it on top. The file is
+the `.hex` from `software/elf2mem.sh`, one 32-bit word per line with
+word-index `@` addresses. The same mechanism initializes BRAM in the
+bitstream (NAN-60).
 
 **Board consequence: memory Plan B is required (NAN-85).** On the Basys 3
 (§9), 64 KiB can't fit in distributed/LUT RAM (~50 KiB on the whole chip),
@@ -413,10 +421,53 @@ synthesis will show its mapped resource use.
 
 - `linker.ld` — memory layout, must match §8's address map.
 - `startup.s` — sets `sp`, zeroes `.bss`, calls `main`.
-- ELF -> memfile flow — planned approach: `riscv32-unknown-elf-objcopy -O
-  verilog` (or `elf2hex`) to produce a `$readmemh`-compatible file for
-  `data_mem.sv`'s instruction/data array; exact invocation added once the
-  prebuilt toolchain is confirmed, but the mechanism isn't an open question.
+- `elf2mem.sh <elf> <prefix>` writes `<prefix>.hex` (`objcopy -O verilog
+  --verilog-data-width 4`: one word per line, `@` = word index) for
+  `data_mem.INIT_FILE`, and `<prefix>.bin` (flat) for `pyref.py`. It accepts
+  `riscv32-unknown-elf-`, `riscv64-unknown-elf-` or `riscv64-elf-` binutils.
+  `linker.ld` keeps every section word-aligned, which the word-wide `.hex`
+  depends on.
+- `programs/` — hand-written test programs, built by `programs/Makefile`
+  into `programs/build/<name>.{elf,hex,bin,dis}`. `rv32i_selftest.S` (bare
+  metal, every RV32I instruction, signature at `0x8000`) and `hello.c` (C via
+  `startup.s` + libgcc, prints over the UART) are what `tb/core` runs.
 - `model/pyref.py` — RV32I software interpreter, logs every register write
   for diffing against RTL simulation traces. Must agree with §8's address
   map for any MMIO reads/writes it models.
+
+## 11. Integrated core
+
+`rtl/core.sv` · `tb/core`
+
+| Port    | Dir | Width | Description |
+|---------|-----|-------|-------------|
+| clk     | in  | 1     | CPU clock |
+| rst_n   | in  | 1     | active-low reset; `pc` ← `RESET_PC` |
+| uart_tx | out | 1     | to `fpga_top.uart_tx_pin` |
+| uart_rx | in  | 1     | from `fpga_top.uart_rx_pin` |
+
+Parameters: `MEM_INIT_FILE` (passed to `data_mem.INIT_FILE`), and
+`CLK_FREQ_HZ` / `BAUD_RATE` (passed to `mmio`).
+
+Single-cycle, one instruction per clock. `pc` addresses `data_mem`'s fetch
+port, and `decoder` → `control` → `regfile` / `alu` / `branch_unit` work
+out the rest combinationally. The rising edge commits the register write,
+any store, and the new `pc`. The wiring the module contracts above don't
+already fix:
+
+| Signal | Value |
+|---|---|
+| ALU operand A | `0` for `lui`, `pc` for `auipc`, else `rs1_data` |
+| ALU operand B | `imm` if `alu_src_b`, else `rs2_data` |
+| Load/store address | ALU result (`rs1 + imm`); store data is `rs2_data` |
+| `branch_unit.is_jal` / `is_jalr` | `jump` and opcode = JAL / JALR |
+| `pc_fetch` | `branch_target` and `jump_target` both = `branch_unit.target` |
+| `data_mem` `mem_read`/`mem_write` | gated off when `mmio.hit` |
+| Load value | `mmio.read_data` if `mmio.hit`, else `data_mem.read_data` |
+| Writeback (`rd_data`) | `pc_plus4` if `jump`, else load value if `mem_to_reg`, else ALU result |
+
+`fence` executes as a no-op, as does any non-RV32I encoding (§4).
+`ecall`/`ebreak` are also no-ops for now. Programs end by spinning on a
+jump-to-self, which `tb/core` detects. MMIO loads aren't sign-extended or
+byte-selected, so use `lw` for MMIO registers (§8). Non-MMIO addresses
+above 64 KiB wrap onto main memory.

@@ -9,10 +9,14 @@ __pycache__/
 
 # cocotb / RTL simulation
 sim_build/
+sim_build_*/
 *.vcd
 *.fst
 *.wlf
 results.xml
+
+# Built test-program images (software/programs/Makefile)
+software/programs/build/
 
 # FPGA vendor tool artifacts
 *.bit
