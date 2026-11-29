@@ -385,11 +385,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Does not attempt ops outside the demo model's needs (unrecognized op/offload/dtype raises `FrontendError`)
 
 #### NAN-74 · Compiler: emit LLVM IR, lower via stock llc -mtriple=riscv32
-- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-73 · Blocks: NAN-75, NAN-76 · PRD §5 FR-15
-- `compiler/codegen/`.
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-73 · Blocks: NAN-75, NAN-76 · **Status: Done** · PRD §5 FR-15
+- `compiler/codegen/codegen.py`. Integer-only (no floating point): matmul as an int8×int8→int32 loop, requantization via fixed-point multiply+shift.
 - **Acceptance:**
-  - [ ] Emits valid LLVM IR from the internal IR
-  - [ ] Unmodified `llc -mtriple=riscv32` lowers it to RV32I assembly, no manual patching
+  - [x] Emits valid LLVM IR from the internal IR (passes `opt`'s verifier)
+  - [x] Unmodified `llc -mtriple=riscv32` lowers it to RV32I assembly, no manual patching — further verified by compiling, linking, and running the actual binary through `pyref.py`, matching `quantize.py`'s reference on real test images
 
 #### NAN-75 · Compiler: CPU-only fallback codegen path
 - **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-74 · Blocks: NAN-77 · PRD §5 FR-17
