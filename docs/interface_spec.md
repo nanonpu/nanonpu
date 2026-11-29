@@ -320,6 +320,15 @@ Spec-phase scope: blink + UART-echo test only, independent of the CPU core
 **Board: Digilent Basys 3, AMD/Xilinx Artix-7 XC7A35T-1CPG236C** (NAN-48).
 Toolchain: Vivado ML Standard (free; covers the 35T).
 
+Run the standalone bring-up build in a Vivado Tcl shell with
+`source fpga/build.tcl` from the repo root, or run `bash fpga/build.sh`
+with Vivado on PATH. The bitstream is `fpga/build/fpga_top.bit`.
+Program it over the Basys 3 USB-JTAG connection in Hardware Manager.
+Hold the center button to reset the design, then release it. LED0 should
+blink at about 1.49 Hz. In a serial terminal, open the board COM port
+at 115200 baud, 8N1, with flow control and local echo disabled. Type a
+character and check that the board sends the same character back.
+
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|
 | DSP48E1 slices | 90 | 1 per int8 MAC: 4×4 = 16, 8×8 = 64 | ✅ An 8×8 array fits with headroom. Final size is NAN-65 (FR-09) |
