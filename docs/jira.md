@@ -361,12 +361,12 @@ code. See `docs/prd.md` §13 for the full table.
 ### EP-COMP · Compiler & Toolchain — [NAN-46](https://sharibmasum.atlassian.net/browse/NAN-46)
 
 #### NAN-71 · Pick & prep demo model (digit classifier)
-- **Owner:** Sharib · **P2** (Medium) · Size S · Labels: `area-compiler` · Blocked by: none · Blocks: NAN-72 · PRD §3 (demo workload)
-- Pure laptop work.
+- **Owner:** Sharib · **P2** (Medium) · Size S · Labels: `area-compiler` · Blocked by: none · Blocks: NAN-72 · **Status: Done** · PRD §3 (demo workload)
+- Pure laptop work. `compiler/quantize/model.py` + `train.py`; baseline recorded in `compiler/quantize/BASELINE.md`.
 - **Acceptance:**
-  - [ ] Digit-classifier model chosen (MLP or tiny CNN)
-  - [ ] Fits comfortably in the 64 KiB main-memory window alongside the program
-  - [ ] Trained or loaded; float32 baseline accuracy recorded
+  - [x] Digit-classifier model chosen (two-layer MLP, 784→16 ReLU→10)
+  - [x] Fits comfortably in the 64 KiB main-memory window alongside the program (12.4 KiB weights)
+  - [x] Trained; float32 baseline accuracy recorded (93.61%)
 
 #### NAN-72 · Int8 post-training quantization + export script
 - **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-tool` · Blocked by: NAN-71 · Blocks: NAN-73 · PRD §5 FR-13, §8.3

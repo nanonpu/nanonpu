@@ -6,8 +6,15 @@ and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
 
 ## What's built right now
 
-`compiler/quantize/`, `compiler/frontend/`, and `compiler/codegen/` are
-still empty scaffolding.
+`compiler/frontend/` and `compiler/codegen/` are still empty scaffolding.
+
+`compiler/quantize/` has the demo model (NAN-71): `model.py` defines
+`DigitClassifier`, a two-layer MLP (784 → 16 ReLU → 10 logits, argmax =
+predicted digit) — no conv or pooling, so it only needs ops the frontend
+already plans to support. `train.py` trains it on MNIST and records the
+float32 baseline in `BASELINE.md`: **93.61% test accuracy**, weights
+**12.4 KiB** of the 64 KiB main-memory budget. Post-training int8
+quantization + export (NAN-72) is next.
 
 `software/model/pyref.py` (NAN-62, FR-06) is a complete RV32I interpreter:
 every opcode `rtl/control.sv` recognizes (R/I/S/B/U/J, all ALU ops, loads/
