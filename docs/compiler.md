@@ -16,18 +16,28 @@ float32 baseline in `BASELINE.md`: **93.61% test accuracy**, weights
 **12.4 KiB** of the 64 KiB main-memory budget. Post-training int8
 quantization + export (NAN-72) is next.
 
-`software/model/pyref.py` (NAN-62, FR-06) is a complete RV32I interpreter:
-every opcode `rtl/control.sv` recognizes (R/I/S/B/U/J, all ALU ops, loads/
-stores with sign/zero extension, branches, jal/jalr, lui/auipc), plus the
-MMIO window (UART TXDATA/STATUS/RXDATA + the 64-bit cycle counter,
+`software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
+a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
+(R/I/S/B/U/J, all ALU ops, loads/stores with sign/zero extension,
+branches, jal/jalr, lui/auipc), plus the full MMIO window (UART
+TXDATA/STATUS/RXDATA, the 64-bit cycle counter, and the NPU register block,
 `interface_spec.md` §8). `run()` returns a `(pc, rd, value)` trace of every
 committed register write (x0 writes never appear, matching `regfile.sv`),
 meant to be diffed directly against an RTL simulation trace. An encoding
 `control.sv` doesn't recognize is a silent NOP here too — same as real
-hardware, not a crash. It does **not** yet simulate the NPU register
-interface (that's NAN-66, blocked only on NAN-64) or the official
-riscv-tests tohost/fromhost convention (NAN-58's concern when it
-integrates that suite).
+hardware, not a crash. It does **not** yet model the official riscv-tests
+tohost/fromhost convention (NAN-58's concern when it integrates that
+suite).
+
+The NPU register block runs START's matmul synchronously the instant it's
+requested, rather than modeling busy-for-N-cycles timing — the same
+"infinitely fast" convention already used for the UART (`tx_busy` is
+always 0 here too). The point (FR-08) is letting the compiler and the
+hand-written driver validate correctness against something before real NPU
+RTL exists, not cycle-accurate timing. Validation (positive dimensions, A/
+B/C all inside the 64 KiB window, C disjoint from both inputs) and the
+int8×int8→int32 accumulation match `interface_spec.md` §8's NPU-registers
+section exactly, including its worked example.
 
 The toolchain plumbing is done (NAN-61, FR-05): `software/linker.ld`
 places `.text`/`.rodata`/`.data`/`.bss` in the 64 KiB RAM region and
@@ -74,11 +84,14 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
 - `software/elf2mem.sh <elf> <out-prefix>` — the ELF→memory-image flow.
   Run it after linking to get `<out-prefix>.bin` (for `pyref.py`) and
   `<out-prefix>.hex` (for `data_mem.sv`).
-- `software/model/pyref.py` — the RV32I reference interpreter.
-  `pyref.run(image_bytes)` returns the register-write trace to diff
-  against RTL sim. `software/model/test_pyref.py` covers every opcode plus
-  a real end-to-end compile-link-convert-interpret round trip (skipped if
-  no RISC-V toolchain is on `PATH`): `pytest software/model/`.
+- `software/model/pyref.py` — the RV32I + NPU-register reference
+  interpreter. `pyref.run(image_bytes)` returns the register-write trace
+  to diff against RTL sim. `software/model/test_pyref.py` covers every
+  opcode, the NPU register block (the spec's worked example, a NumPy-style
+  matmul check, every rejection case, and a real program driving it
+  through actual store/load instructions), plus a real end-to-end
+  compile-link-convert-interpret round trip (skipped if no RISC-V
+  toolchain is on `PATH`): `pytest software/model/`.
 
 ## Gotchas
 

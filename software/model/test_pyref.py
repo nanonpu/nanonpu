@@ -378,3 +378,219 @@ def test_end_to_end_compiled_program(tmp_path):
     # at _hang rather than running out of max_steps.
     assert len(trace) > 0
     assert any(value == 42 for _, _, value in trace)
+
+
+# ---------------------------------------------------------------------------
+# NPU register interface (interface_spec.md §8, "NPU registers")
+# ---------------------------------------------------------------------------
+
+
+def npu_store_word(state: pyref.CpuState, reg_offset: int, value: int) -> None:
+    state.store(pyref.MMIO_NPU_BASE + reg_offset, pyref.F3_WORD, value)
+
+
+def npu_load_word(state: pyref.CpuState, reg_offset: int) -> int:
+    return state.load(pyref.MMIO_NPU_BASE + reg_offset, pyref.F3_WORD)
+
+
+def test_npu_spec_worked_example():
+    """The exact example from interface_spec.md §8's NPU registers section."""
+    state = pyref.CpuState()
+    state.memory[0x100:0x102] = bytes([2, 3])
+    state.memory[0x200:0x201] = bytes([4, 5])  # noqa: spec's B is [4, 5] at 0x200
+
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x300)
+    npu_store_word(state, pyref.NPU_DIM_M, 1)
+    npu_store_word(state, pyref.NPU_DIM_K, 2)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)  # START
+
+    status = npu_load_word(state, pyref.NPU_STATUS)
+    assert status & pyref.NPU_STATUS_DONE
+    assert not (status & pyref.NPU_STATUS_ERROR)
+    assert not (status & pyref.NPU_STATUS_BUSY)
+
+    result = int.from_bytes(state.memory[0x300:0x304], "little")
+    assert result == 23
+
+
+def test_npu_ctrl_reads_zero():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+    assert npu_load_word(state, pyref.NPU_CTRL) == 0
+
+
+def test_npu_matmul_general_case_vs_numpy():
+    """A non-trivial M x K times K x N against a plain Python/NumPy-style
+    reference, including negative (signed int8) operands."""
+    import random
+
+    rng = random.Random(0x3A7A)
+    m, k, n = 3, 4, 2
+    a = [[rng.randint(-128, 127) for _ in range(k)] for _ in range(m)]
+    b = [[rng.randint(-128, 127) for _ in range(n)] for _ in range(k)]
+    expected = [
+        [sum(a[i][kk] * b[kk][j] for kk in range(k)) for j in range(n)] for i in range(m)
+    ]
+
+    state = pyref.CpuState()
+    a_addr, b_addr, c_addr = 0x0, 0x100, 0x200
+    for i in range(m):
+        for kk in range(k):
+            state.memory[a_addr + i * k + kk] = a[i][kk] & 0xFF
+    for kk in range(k):
+        for j in range(n):
+            state.memory[b_addr + kk * n + j] = b[kk][j] & 0xFF
+
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, a_addr)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, b_addr)
+    npu_store_word(state, pyref.NPU_DST_ADDR, c_addr)
+    npu_store_word(state, pyref.NPU_DIM_M, m)
+    npu_store_word(state, pyref.NPU_DIM_K, k)
+    npu_store_word(state, pyref.NPU_DIM_N, n)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_DONE
+    for i in range(m):
+        for j in range(n):
+            off = c_addr + 4 * (i * n + j)
+            got = pyref.to_signed32(int.from_bytes(state.memory[off : off + 4], "little"))
+            assert got == expected[i][j], f"C[{i}][{j}]: got {got}, expected {expected[i][j]}"
+
+
+def test_npu_rejects_zero_dimension():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x0)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DIM_M, 0)  # invalid
+    npu_store_word(state, pyref.NPU_DIM_K, 2)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    status = npu_load_word(state, pyref.NPU_STATUS)
+    assert status & pyref.NPU_STATUS_ERROR
+    assert not (status & pyref.NPU_STATUS_DONE)
+
+
+def test_npu_rejects_out_of_range_operands():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, pyref.MAIN_MEM_SIZE - 1)  # only 1 byte left
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DIM_M, 2)  # needs 2*2=4 bytes of A -> out of range
+    npu_store_word(state, pyref.NPU_DIM_K, 2)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_ERROR
+
+
+def test_npu_rejects_dst_overlapping_src():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x102)  # overlaps A's [0x100, 0x104)
+    npu_store_word(state, pyref.NPU_DIM_M, 2)
+    npu_store_word(state, pyref.NPU_DIM_K, 2)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_ERROR
+
+
+def test_npu_rejected_start_performs_no_memory_access():
+    """An ERROR'd START must not touch operand or result memory at all."""
+    state = pyref.CpuState()
+    state.memory[0x200:0x210] = b"\xaa" * 16  # sentinel: must stay untouched
+
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x200)  # also the dst below
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x200)  # overlaps B entirely
+    npu_store_word(state, pyref.NPU_DIM_M, 1)
+    npu_store_word(state, pyref.NPU_DIM_K, 1)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_ERROR
+    assert bytes(state.memory[0x200:0x210]) == b"\xaa" * 16
+
+
+def test_npu_done_persists_until_next_start():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x0)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DIM_M, 1)
+    npu_store_word(state, pyref.NPU_DIM_K, 1)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_DONE
+    # Reading STATUS again (not re-starting) must not clear DONE.
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_DONE
+
+
+def test_npu_reset_clears_everything():
+    state = pyref.CpuState()
+    npu_store_word(state, pyref.NPU_SRC_A_ADDR, 0x0)
+    npu_store_word(state, pyref.NPU_SRC_B_ADDR, 0x100)
+    npu_store_word(state, pyref.NPU_DST_ADDR, 0x200)
+    npu_store_word(state, pyref.NPU_DIM_M, 1)
+    npu_store_word(state, pyref.NPU_DIM_K, 1)
+    npu_store_word(state, pyref.NPU_DIM_N, 1)
+    npu_store_word(state, pyref.NPU_CTRL, 1)
+    assert npu_load_word(state, pyref.NPU_STATUS) & pyref.NPU_STATUS_DONE
+
+    # "Reset clears every configuration register and all status bits" --
+    # pyref models reset as a fresh CpuState, same as the rest of the file.
+    fresh = pyref.CpuState()
+    assert npu_load_word(fresh, pyref.NPU_STATUS) == 0
+    assert npu_load_word(fresh, pyref.NPU_SRC_A_ADDR) == 0
+    assert npu_load_word(fresh, pyref.NPU_DIM_M) == 0
+
+
+def test_npu_matmul_via_real_instructions():
+    """End-to-end: RV32I store/load instructions drive the NPU registers,
+    not direct CpuState manipulation, exercising the same path a compiled
+    driver program would."""
+    a_addr, b_addr, c_addr = 0x100, 0x200, 0x300
+
+    def lui_addi(rd, value):
+        # Build value into rd via lui+addi (value must fit so addi's imm
+        # sign doesn't fight the lui high bits -- all our constants here
+        # are small positive multiples of 0x1000 or fit in 12 bits).
+        hi = (value + 0x800) >> 12
+        lo = value - (hi << 12)
+        return [
+            u_type(pyref.OPCODE_LUI, rd=rd, imm20=hi & 0xFFFFF),
+            i_type(pyref.OPCODE_OP_IMM, rd=rd, funct3=0, rs1=rd, imm12=lo & 0xFFF),
+        ]
+
+    program = []
+    program += lui_addi(1, pyref.MMIO_NPU_BASE)  # x1 = NPU base
+    program += [i_type(pyref.OPCODE_OP_IMM, rd=2, funct3=0, rs1=0, imm12=a_addr)]  # x2 = a_addr
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=2, imm12=pyref.NPU_SRC_A_ADDR)]
+    program += [i_type(pyref.OPCODE_OP_IMM, rd=3, funct3=0, rs1=0, imm12=b_addr)]  # x3 = b_addr
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=3, imm12=pyref.NPU_SRC_B_ADDR)]
+    program += [i_type(pyref.OPCODE_OP_IMM, rd=4, funct3=0, rs1=0, imm12=c_addr)]  # x4 = c_addr
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=4, imm12=pyref.NPU_DST_ADDR)]
+    program += [i_type(pyref.OPCODE_OP_IMM, rd=5, funct3=0, rs1=0, imm12=1)]  # x5 = 1 (M, N)
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=5, imm12=pyref.NPU_DIM_M)]
+    program += [i_type(pyref.OPCODE_OP_IMM, rd=6, funct3=0, rs1=0, imm12=2)]  # x6 = 2 (K)
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=6, imm12=pyref.NPU_DIM_K)]
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=5, imm12=pyref.NPU_DIM_N)]  # x5=1
+    program += [s_type(pyref.OPCODE_STORE, funct3=pyref.F3_WORD, rs1=1, rs2=5, imm12=pyref.NPU_CTRL)]  # START
+    program += [i_type(pyref.OPCODE_LOAD, rd=7, funct3=pyref.F3_WORD, rs1=4, imm12=0)]  # x7 = C[0]
+
+    state = pyref.CpuState()
+    state.memory[a_addr : a_addr + 2] = bytes([2, 3])
+    state.memory[b_addr : b_addr + 2] = bytes([4, 5])
+    state.memory[: len(assemble(program))] = assemble(program)
+
+    for _ in range(len(program)):
+        pyref.step(state)
+
+    assert state.regs[7] == 23
