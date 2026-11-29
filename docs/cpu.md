@@ -64,6 +64,13 @@ Not done yet:
   recomputes. A self-checking program with a broken `bne` would "pass" every
   check. Breaking `auipc` or the jump link value on purpose made `tb/core`
   fail, as it should.
+- **Bit-exact against `pyref.py` (NFR-04).** `tb/core` also runs each
+  program through `pyref.step()` and requires the core's `(pc, rd, value)`
+  register-write trace and UART bytes to match exactly: 171 writes for the
+  self-test, 7,813 for `hello`. `pyref`'s UART is infinitely fast, so the
+  one thing excluded is the core's extra "wait while `tx_busy`" loop
+  iterations, identified by a UART STATUS load that saw busy = 1. Cycle-counter
+  reads match too: both count one per instruction from reset.
 
 ## Key files
 

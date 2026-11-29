@@ -9,18 +9,36 @@ computed here in Python, independently of the RTL:
   hello           GCC-compiled C via startup.s + libgcc; every line it prints
                   over the UART pin is compared.
 
+Both programs are also diffed against software/model/pyref.py (PRD NFR-04):
+the core's (pc, rd, value) register-write trace must equal pyref's entry for
+entry, and the bytes sent to the UART must match pyref's TX log. pyref's
+UART is infinitely fast (tx_busy always 0), so the core's extra spins in a
+"wait while tx_busy" loop are the one thing left out of the diff: a poll
+iteration whose UART STATUS load saw tx_busy = 1 is dropped, up to the
+next time that load runs. Nothing else is filtered.
+
 Every cycle a monitor also checks: pc and the writeback value are never X,
 the fetched opcode is a real RV32I opcode, and pc stays word-aligned.
 The run ends when pc parks on a jump-to-self (the program's final spin).
 """
 
 import os
+import sys
+from pathlib import Path
 
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer
 
 PROGRAM = os.environ.get("PROGRAM", "rv32i_selftest")
+REPO = Path(__file__).resolve().parents[2]
+PROGRAM_BIN = REPO / "software" / "programs" / "build" / f"{PROGRAM}.bin"
+
+sys.path.insert(0, str(REPO / "software" / "model"))
+import pyref  # noqa: E402
+
+UART_STATUS = 0x1000_0004
+OPCODE_LOAD = 0b0000011
 
 CLK_NS = 10
 UART_BAUD = int(os.environ.get("UART_BAUD", "115200"))      # set by the Makefile
@@ -46,6 +64,8 @@ class Run:
         self.cycles = 0
         self.uart = bytearray()
         self.parked_pc = None
+        self.trace = []          # (pc, rd, value) for every committed register write
+        self.poll_pc = None      # set while skipping a tx_busy=1 poll iteration
 
 
 async def uart_listener(dut, run):
@@ -74,9 +94,13 @@ async def run_program(dut):
     dut.rst_n.value = 1
     cocotb.start_soon(uart_listener(dut, run))
 
+    # Reset was released on this falling edge, so the instruction at RESET_PC
+    # is already on the bus: sample it before waiting for the next edge.
+    await Timer(1, unit="ns")
     last_pc, same = None, 0
     while run.cycles < MAX_CYCLES:
-        await FallingEdge(dut.clk)                 # combinational paths settled
+        if run.cycles:
+            await FallingEdge(dut.clk)             # combinational paths settled
         run.cycles += 1
         assert resolved(dut.pc), f"cycle {run.cycles}: pc is X"
         pc = int(dut.pc.value)
@@ -86,6 +110,17 @@ async def run_program(dut):
         assert opcode in RV32I_OPCODES, f"pc {pc:#x}: not an RV32I opcode ({opcode:07b})"
         if int(dut.reg_write.value):
             assert resolved(dut.wb_data), f"pc {pc:#x}: writeback value is X"
+
+        # Trace for the pyref diff, minus UART tx_busy spin iterations.
+        if run.poll_pc is not None and pc == run.poll_pc:
+            run.poll_pc = None
+        polls_busy = (opcode == OPCODE_LOAD and int(dut.alu_result.value) == UART_STATUS
+                      and int(dut.load_data.value) & 1)
+        if polls_busy:
+            run.poll_pc = pc
+        rd = int(dut.rd.value)
+        if run.poll_pc is None and int(dut.reg_write.value) and rd != 0:
+            run.trace.append((pc, rd, int(dut.wb_data.value)))
 
         same = same + 1 if pc == last_pc else 0
         last_pc = pc
@@ -105,6 +140,31 @@ async def drain_uart(run, expected_len):
 
 def mem_word(dut, byte_addr):
     return int(dut.u_mem.mem[byte_addr // 4].value)
+
+
+def check_against_pyref(dut, run):
+    """NFR-04: the core's register-write trace and UART bytes equal pyref's."""
+    state = pyref.CpuState()
+    image = PROGRAM_BIN.read_bytes()
+    state.memory[: len(image)] = image
+    ref = []
+    for _ in range(MAX_CYCLES):
+        pc_before = state.pc
+        entry = pyref.step(state)
+        if entry is not None:
+            ref.append(entry)
+        if state.pc == pc_before:
+            break
+    assert state.pc == run.parked_pc, f"pyref parked at {state.pc:#x}, core at {run.parked_pc:#x}"
+
+    for i, (got, exp) in enumerate(zip(run.trace, ref)):
+        assert got == exp, (f"trace diverges at write #{i}: core (pc={got[0]:#x}, x{got[1]}="
+                            f"{got[2]:#010x}), pyref (pc={exp[0]:#x}, x{exp[1]}={exp[2]:#010x})")
+    assert len(run.trace) == len(ref), f"core made {len(run.trace)} writes, pyref {len(ref)}"
+    assert bytes(run.uart) == bytes(state.uart_tx_log), (
+        f"UART: core {bytes(run.uart)!r}, pyref {bytes(state.uart_tx_log)!r}")
+    dut._log.info("pyref: %d register writes and %d UART bytes match exactly",
+                  len(ref), len(state.uart_tx_log))
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +229,7 @@ async def test_rv32i_selftest(dut):
 
     await drain_uart(run, 3)
     assert run.uart == b"OK\n", f"UART: {bytes(run.uart)!r}"
+    check_against_pyref(dut, run)
     dut._log.info("selftest: %d signature entries OK, %d cycles", len(expected), run.cycles)
 
 
@@ -204,4 +265,5 @@ async def test_hello_c(dut):
     await drain_uart(run, len(expected))
     assert bytes(run.uart) == expected, (
         f"UART output mismatch:\n got: {bytes(run.uart)!r}\n exp: {expected!r}")
+    check_against_pyref(dut, run)
     dut._log.info("hello: %d bytes over UART match, %d cycles", len(expected), run.cycles)
