@@ -210,19 +210,11 @@ flowchart LR
 
 Concretely: CPU module RTL (Sarvesh's primary bucket) and the NPU register contract (Shorya's FR-07) both start day one. The moment G1 closes — which only needs a design decision, not working hardware — `pyref.py`'s NPU simulator (Sharib's FR-08) and the compiler's full frontend/IR/codegen/quantization work (Sharib's primary bucket, FR-13–FR-18) start too, entirely against simulation. NPU RTL itself (Shorya's primary bucket) also starts day one in simulation and only needs the real board at G2. The one truly serial dependency left is G4: the compiler's generated binary can't be checked against *real* NPU silicon until that silicon exists on the board — everything before that is parallel.
 
-### 7.3 NPU register interface (draft — finalize in `interface_spec.md` §8 before P1 starts)
+### 7.3 NPU register interface (proposed in NAN-64)
 
-Not yet locked; placeholder so COMP (§5, FR-16) and NPU (§5, FR-07) work can be scoped against the same shape before the exact bit layout is pinned down.
+The proposed register layout and behavior are in [`interface_spec.md` §8](interface_spec.md#npu-registers). The compiler (FR-16), simulator (FR-08), and hand-written driver (FR-11) use the same aligned RV32I word loads and stores to configure the operation, start it, and poll its status.
 
-| Register | Access | Purpose |
-|---|---|---|
-| `NPU_CTRL` | R/W | bit 0 = start (write 1 to launch), rest reserved |
-| `NPU_STATUS` | R | bit 0 = done/ready |
-| `NPU_SRC_A_ADDR`, `NPU_SRC_B_ADDR` | R/W | main-memory base addresses of the two operands |
-| `NPU_DST_ADDR` | R/W | main-memory base address for the result |
-| `NPU_DIM_M`, `NPU_DIM_K`, `NPU_DIM_N` | R/W | matrix dimensions for the current op |
-
-The compiler (FR-16) and the hand-written driver (FR-11) must target the exact same register set — whoever locks this table edits both this section and `interface_spec.md` §8 in the same PR, and tags Sharib (compiler) and Shorya (NPU) as reviewers.
+Lock this contract after review by the owners of the NPU, compiler, and CPU/MMIO. Update both documents in the same PR.
 
 ---
 
@@ -237,7 +229,7 @@ Canonical and binding: `docs/interface_spec.md` §8. Summary for reference only 
 | Main memory (shared: CPU fetch/data + NPU operands/result) | `MAIN_MEM_BASE` = `0x0000_0000` | 64 KiB |
 | UART | `MMIO_UART_BASE` = `0x1000_0000` | 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000` | 8 B |
-| NPU control registers | TBD, allocate a new base above `MMIO_CYCLE_CNT_BASE` when §7.3 is locked | TBD |
+| NPU control registers (NAN-64 proposal) | `MMIO_NPU_BASE` = `0x1000_2000` | 32 B |
 
 ### 8.2 Binary / toolchain flow
 
