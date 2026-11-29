@@ -111,7 +111,40 @@ live in `nanonpu_pkg.sv` and are shared with the control unit.
 | branch     | out | 1     | instruction is a conditional branch                  |
 | jump       | out | 1     | instruction is jal/jalr                              |
 
-Combinational. Source of truth is a table, one row per RV32I instruction.
+Combinational. Source of truth is the table below, one row per RV32I
+instruction. `rtl/control.sv` implements it and `tb/control` checks every
+opcode/funct3/funct7 combination (2^17) against an independent copy of it.
+`–` means that field isn't part of the encoding. Signals not listed are 0.
+
+| Instr | opcode | funct3 | funct7 | alu_op | alu_src_b | reg_write | other |
+|---|---|---|---|---|---|---|---|
+| lui | `OPCODE_LUI` | – | – | ADD | 1 | 1 | |
+| auipc | `OPCODE_AUIPC` | – | – | ADD | 1 | 1 | |
+| jal | `OPCODE_JAL` | – | – | ADD | 0 | 1 | jump |
+| jalr | `OPCODE_JALR` | 000 | – | ADD | 1 | 1 | jump |
+| beq/bne/blt/bge/bltu/bgeu | `OPCODE_BRANCH` | `F3_B*` | – | SUB | 0 | 0 | branch |
+| lb/lh/lw/lbu/lhu | `OPCODE_LOAD` | `F3_BYTE/HALF/WORD/BYTE_U/HALF_U` | – | ADD | 1 | 1 | mem_read, mem_to_reg |
+| sb/sh/sw | `OPCODE_STORE` | `F3_BYTE/HALF/WORD` | – | ADD | 1 | 0 | mem_write |
+| addi/slti/sltiu/xori/ori/andi | `OPCODE_OP_IMM` | 000/010/011/100/110/111 | – | ADD/SLT/SLTU/XOR/OR/AND | 1 | 1 | |
+| slli | `OPCODE_OP_IMM` | 001 | 0000000 | SLL | 1 | 1 | |
+| srli/srai | `OPCODE_OP_IMM` | 101 | 0000000/0100000 | SRL/SRA | 1 | 1 | |
+| add/sub | `OPCODE_OP` | 000 | 0000000/0100000 | ADD/SUB | 0 | 1 | |
+| sll/slt/sltu/xor/or/and | `OPCODE_OP` | 001/010/011/100/110/111 | 0000000 | SLL/SLT/SLTU/XOR/OR/AND | 0 | 1 | |
+| srl/sra | `OPCODE_OP` | 101 | 0000000/0100000 | SRL/SRA | 0 | 1 | |
+| anything else | | | | ADD | 0 | 0 | all low |
+
+"Anything else" covers unknown opcodes, reserved funct3 values, any funct7
+RV32I doesn't define (including the M extension's `0000001`), `fence`
+(a no-op in a single-cycle core) and `ecall`/`ebreak`.
+
+**Left to the datapath (NAN-57), decoded from `opcode` there.** These ports
+don't carry everything a full single-cycle core needs. These are the gaps:
+- ALU operand A is `rs1` by default, `0` for `lui`, and `pc` for `auipc`.
+- Writeback for `jal`/`jalr` is `pc_plus4`, not the ALU result.
+- The branch unit's `is_jal`/`is_jalr` (§6) is `jump` split by opcode.
+
+NAN-57 either adds these as control outputs or derives them in the top level.
+Adding them as outputs means changing this table in the same PR.
 
 ## 5. Program counter / instruction fetch
 
