@@ -4,7 +4,7 @@
       "op": "matmul",
       "name": "fc1",
       "offload": "npu",
-      "input": "input_q",
+      "input": "input",
       "weight": "fc1_weight_int8.bin",
       "weight_shape": [
         784,
@@ -30,7 +30,7 @@
       "op": "matmul",
       "name": "fc2",
       "offload": "npu",
-      "input": "hidden_q",
+      "input": "hidden",
       "weight": "fc2_weight_int8.bin",
       "weight_shape": [
         16,

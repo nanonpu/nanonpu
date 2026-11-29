@@ -378,11 +378,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Quantized accuracy checked against the float32 baseline (93.58% vs. 93.61%, −0.03 pp — NFR-06)
 
 #### NAN-73 · Compiler frontend: parse exported model into internal IR
-- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-72 · Blocks: NAN-74 · PRD §5 FR-14
-- `compiler/frontend/`. Deliberately narrow (`docs/prd.md` §9, top risk #3).
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-72 · Blocks: NAN-74 · **Status: Done** · PRD §5 FR-14
+- `compiler/frontend/ir.py` + `frontend.py`. Deliberately narrow (`docs/prd.md` §9, top risk #3) — `KNOWN_OPS`/`KNOWN_OFFLOADS`/`KNOWN_DTYPES` are closed sets; anything else is a parse error.
 - **Acceptance:**
-  - [ ] Parses matmul/conv, bias-add, and the demo's activation functions into the internal IR
-  - [ ] Does not attempt ops outside the demo model's needs
+  - [x] Parses matmul/conv, bias-add, and the demo's activation functions (ReLU) into the internal IR
+  - [x] Does not attempt ops outside the demo model's needs (unrecognized op/offload/dtype raises `FrontendError`)
 
 #### NAN-74 · Compiler: emit LLVM IR, lower via stock llc -mtriple=riscv32
 - **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-73 · Blocks: NAN-75, NAN-76 · PRD §5 FR-15

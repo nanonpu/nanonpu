@@ -6,7 +6,7 @@ and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
 
 ## What's built right now
 
-`compiler/frontend/` and `compiler/codegen/` are still empty scaffolding.
+`compiler/codegen/` is still empty scaffolding.
 
 `compiler/quantize/` has the demo model (NAN-71) and its quantization
 export (NAN-72). `model.py` defines `DigitClassifier`, a two-layer MLP
@@ -19,7 +19,15 @@ int8/int32 blobs + a JSON metadata header (op graph order, NPU- vs.
 CPU-offloaded ops, per-tensor scale/zero-point) to `export/`, matching
 `prd.md` §8.3. Results in `BASELINE.md`: **93.61%** float32 → **93.58%**
 quantized (−0.03 pp), weights **12.4 KiB** of the 64 KiB main-memory
-budget. `compiler/frontend/` (NAN-73) is next.
+budget.
+
+`compiler/frontend/` (NAN-73) parses that export into the internal IR
+(`ir.py`'s `IRModule`: an ordered list of `OpIR` over a flat `TensorIR`
+table — deliberately just a linear chain, not a general dataflow graph,
+since the demo model's op graph has no branches). `frontend.parse(export_dir)`
+validates every op kind, offload target, dtype, and tensor reference as it
+goes — an op or reference this frontend doesn't recognize is a parse
+error, not a best-effort guess. `compiler/codegen/` (NAN-74) is next.
 
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
@@ -82,8 +90,10 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   (post-training int8 export, NAN-71/72), `export/` (its committed output
   — small int8/int32 blobs + `metadata.json`, `prd.md` §8.3's format).
   `pytest compiler/quantize/` runs both test files.
-- `compiler/frontend/` — parses the exported model into the compiler's
-  internal IR (NAN-73).
+- `compiler/frontend/` — `ir.py` (the `IRModule`/`OpIR`/`TensorIR`
+  dataclasses) and `frontend.py` (`parse(export_dir) -> IRModule`,
+  NAN-73). `test_frontend.py` covers the real committed export plus a
+  synthetic one for every rejection path: `pytest compiler/frontend/`.
 - `compiler/codegen/` — LLVM IR emission (NAN-74), the CPU-only fallback
   path (NAN-75), and NPU-offload codegen (NAN-76).
 - `software/linker.ld` + `software/startup.s` — must match
@@ -137,3 +147,11 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   quantize it as-is with `zero_point = 0`, consistent with the rest of
   the scheme. If a future activation genuinely needs centering, the bias
   must be adjusted by `offset * weight.sum(axis=0)` in the same pass.
+- **`quantize.py`'s `op_graph` referenced activation tensors by names
+  (`"input_q"`, `"hidden_q"`) that didn't exist anywhere in its own
+  `tensors` table** (which used `"input"`/`"hidden"`). Building the
+  frontend (NAN-73) — the first real consumer of this contract — is what
+  caught it: `frontend.py` now validates that every `matmul`'s `input`
+  resolves to an actual tensor, so a mismatch like this is a parse error,
+  not a silent dangling reference. Fixed at the source in `quantize.py`;
+  the committed `export/metadata.json` was regenerated.

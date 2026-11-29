@@ -135,13 +135,13 @@ def main() -> None:
     metadata = {
         "op_graph": [
             {"op": "matmul", "name": "fc1", "offload": "npu",
-             "input": "input_q", "weight": "fc1_weight_int8.bin",
+             "input": "input", "weight": "fc1_weight_int8.bin",
              "weight_shape": list(w1_q.shape), "output": "fc1_acc"},
             {"op": "bias_add", "name": "fc1_bias", "offload": "cpu",
              "bias": "fc1_bias_int32.bin", "bias_shape": list(b1_q.shape)},
             {"op": "relu", "name": "fc1_relu", "offload": "cpu"},
             {"op": "matmul", "name": "fc2", "offload": "npu",
-             "input": "hidden_q", "weight": "fc2_weight_int8.bin",
+             "input": "hidden", "weight": "fc2_weight_int8.bin",
              "weight_shape": list(w2_q.shape), "output": "fc2_acc"},
             {"op": "bias_add", "name": "fc2_bias", "offload": "cpu",
              "bias": "fc2_bias_int32.bin", "bias_shape": list(b2_q.shape)},
