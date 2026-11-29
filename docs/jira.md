@@ -179,7 +179,7 @@ code. See `docs/prd.md` §13 for the full table.
 ### EP-CPU · CPU Core — [NAN-44](https://sharibmasum.atlassian.net/browse/NAN-44)
 
 #### NAN-48 · Pick target FPGA board (DSP/BRAM budget check)
-- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-sys`, `gate-G0` · Blocked by: none · **Status: In Progress** · PRD §3, §9
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-sys`, `gate-G0` · Blocked by: none · **Status: Done** · PRD §3, §9
 - Choose the board. Check DSP-slice count against the planned NPU array size and BRAM/SRAM against the 64 KiB main-memory map before committing.
 - **Result:** Digilent Basys 3 (Artix-7 XC7A35T), Vivado. 90 DSPs, enough for an 8×8 int8 array (64). 50 × 36 Kb block RAM, with 64 KiB using about 32%. LUT RAM (~50 KiB) can't hold 64 KiB, so memory Plan B is required. That rework is spun out as NAN-85.
 - **Acceptance:**
