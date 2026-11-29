@@ -8,13 +8,18 @@ and the toolchain-adjacent parts of `software/` (`linker.ld`, `startup.s`,
 
 `compiler/frontend/` and `compiler/codegen/` are still empty scaffolding.
 
-`compiler/quantize/` has the demo model (NAN-71): `model.py` defines
-`DigitClassifier`, a two-layer MLP (784 → 16 ReLU → 10 logits, argmax =
-predicted digit) — no conv or pooling, so it only needs ops the frontend
-already plans to support. `train.py` trains it on MNIST and records the
-float32 baseline in `BASELINE.md`: **93.61% test accuracy**, weights
-**12.4 KiB** of the 64 KiB main-memory budget. Post-training int8
-quantization + export (NAN-72) is next.
+`compiler/quantize/` has the demo model (NAN-71) and its quantization
+export (NAN-72). `model.py` defines `DigitClassifier`, a two-layer MLP
+(784 → 16 ReLU → 10 logits, argmax = predicted digit) — no conv or
+pooling, so it only needs ops the frontend already plans to support.
+`train.py` trains it on MNIST; `quantize.py` loads that checkpoint (or
+trains fresh if none exists), quantizes every weight/bias/activation
+tensor **per-tensor symmetric, zero_point always 0**, and exports flat
+int8/int32 blobs + a JSON metadata header (op graph order, NPU- vs.
+CPU-offloaded ops, per-tensor scale/zero-point) to `export/`, matching
+`prd.md` §8.3. Results in `BASELINE.md`: **93.61%** float32 → **93.58%**
+quantized (−0.03 pp), weights **12.4 KiB** of the 64 KiB main-memory
+budget. `compiler/frontend/` (NAN-73) is next.
 
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
@@ -72,8 +77,11 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
 
 ## Key files
 
-- `compiler/quantize/` — PyTorch int8 post-training quantization + export
-  script (NAN-71/72). Output format: `prd.md` §8.3.
+- `compiler/quantize/` — `model.py` (the demo model), `train.py` (trains
+  it, `load_or_train_model()` is reused by `quantize.py`), `quantize.py`
+  (post-training int8 export, NAN-71/72), `export/` (its committed output
+  — small int8/int32 blobs + `metadata.json`, `prd.md` §8.3's format).
+  `pytest compiler/quantize/` runs both test files.
 - `compiler/frontend/` — parses the exported model into the compiler's
   internal IR (NAN-73).
 - `compiler/codegen/` — LLVM IR emission (NAN-74), the CPU-only fallback
@@ -118,3 +126,14 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   exactly (pc+4, no register/memory write, no trace entry) rather than
   raising, so a test program with a stray illegal word behaves the same
   way in both places instead of pyref crashing where RTL would just skip it.
+- **Zero-centering an activation before quantizing silently breaks the
+  bias unless you fold the offset into it.** First pass at `quantize.py`
+  centered the input image by `-0.5` (common practice) before quantizing
+  it, which collapsed test accuracy from 93.6% to ~16%: `(x - 0.5) @ W` is
+  not `x @ W` minus a per-tensor constant you can ignore — it's offset by
+  `0.5 * W.sum(axis=0)`, which the already-quantized bias doesn't account
+  for. Since MNIST pixels are already non-negative (same as the post-ReLU
+  hidden activation), the fix was to just not center the input at all —
+  quantize it as-is with `zero_point = 0`, consistent with the rest of
+  the scheme. If a future activation genuinely needs centering, the bias
+  must be adjusted by `offset * weight.sum(axis=0)` in the same pass.

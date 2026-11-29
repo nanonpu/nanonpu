@@ -370,12 +370,12 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Trained; float32 baseline accuracy recorded (93.61%)
 
 #### NAN-72 · Int8 post-training quantization + export script
-- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-tool` · Blocked by: NAN-71 · Blocks: NAN-73 · PRD §5 FR-13, §8.3
-- `compiler/quantize/`.
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-tool` · Blocked by: NAN-71 · Blocks: NAN-73 · **Status: Done** · PRD §5 FR-13, §8.3
+- `compiler/quantize/quantize.py` + `export/`. Per-tensor symmetric, zero_point always 0 (matches the NPU's raw int8×int8→int32 contract, no zero-point correction terms).
 - **Acceptance:**
-  - [ ] Per-tensor int8 scale + zero-point computed for every weight/activation tensor
-  - [ ] Exported as flat binary blobs + metadata header matching `docs/prd.md` §8.3
-  - [ ] Quantized accuracy checked against the float32 baseline (NFR-06)
+  - [x] Per-tensor int8 scale + zero-point computed for every weight/activation tensor
+  - [x] Exported as flat binary blobs + metadata header matching `docs/prd.md` §8.3
+  - [x] Quantized accuracy checked against the float32 baseline (93.58% vs. 93.61%, −0.03 pp — NFR-06)
 
 #### NAN-73 · Compiler frontend: parse exported model into internal IR
 - **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler` · Blocked by: NAN-72 · Blocks: NAN-74 · PRD §5 FR-14
