@@ -32,8 +32,17 @@ bring the result up on a real board.
   oscillator, 16 LEDs, and USB-UART on the programming cable. Resource
   check is in `interface_spec.md` §9.
 - **Control is a table, not hand-derived logic.** `control.sv` is one row
-  per RV32I instruction; if you're adding an instruction, add a row, don't
-  special-case it elsewhere.
+  per RV32I instruction (the table is in `interface_spec.md` §4). If you're
+  adding an instruction, add a row, don't special-case it elsewhere.
+  `tb/control` keeps its own copy of the table and sweeps all 2^17
+  opcode/funct3/funct7 combinations against it.
+- **Illegal encodings are inert.** Unknown opcodes, reserved funct3 and
+  undefined funct7 (e.g. M-extension `mul`) drive every control output low,
+  so they write no register or memory and don't touch the PC. `control.sv`
+  does this with one `legal` flag that resets everything at the end, not
+  per-case cleanup, which was easy to get half right. `fence` falls out as a
+  no-op the same way. `ecall`/`ebreak` are also inert for now; NAN-57/58
+  decide whether they need to halt the sim.
 
 ## Key files
 
@@ -56,6 +65,15 @@ bring the result up on a real board.
   clock drops to ~25 MHz so each half-cycle fits the logic. The port list
   is unchanged, apart from the new `pc_next`. Until NAN-85 lands, the RTL
   still has the old combinational model.
+- **Control's ports don't cover operand A or the writeback source.**
+  `lui` needs ALU operand A = 0, `auipc` needs A = `pc`, and `jal`/`jalr`
+  write `pc_plus4`. None of that is a control output in §4. NAN-57 has to
+  derive them from `opcode` (or add the ports and update §4). The details
+  are under the §4 table.
+- **Sims run in WSL, with Icarus.** Windows has no `make`/`iverilog`. The
+  WSL Ubuntu has both, plus cocotb in `~/.cache/rvcourse-venv`. Its
+  Verilator (5.020) is too old for cocotb 2 (needs ≥ 5.036), so use
+  `SIM=icarus make` until it's upgraded.
 - The ten modules were built and tested independently — the first time
   they'll actually run together is NAN-57 (integration). Don't assume a
   passing standalone testbench means zero integration surprises.
