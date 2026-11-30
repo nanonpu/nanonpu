@@ -39,8 +39,15 @@ the emitted IR passes `opt`'s verifier, unmodified `llc -mtriple=riscv32`
 lowers it to RV32I assembly with no backend patching, and — the strongest
 check — the actual compiled, linked, RV32I binary, run through
 `pyref.py`, produces the same predicted digit as `quantize.py`'s own
-quantized reference on real MNIST test images. `compiler/codegen/`'s
-CPU-only-fallback flag (NAN-75) and NPU-offload codegen (NAN-76) are next.
+quantized reference on real MNIST test images.
+
+`emit_llvm_ir`'s `mode` flag (NAN-75, FR-17) selects `MODE_CPU_ONLY`
+(default — every matmul gets the CPU loop above, regardless of its IR
+`offload` annotation: the fallback build for the CPU-only-vs-CPU+NPU
+speedup comparison, `prd.md` §4.3 step 5) or `MODE_CPU_NPU` (honors each
+op's own `offload`; NPU-marked matmuls raise a clear "see NAN-76"
+`CodegenError` rather than silently falling back, since that lowering
+isn't implemented yet). NPU-offload codegen itself (NAN-76) is next.
 
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
@@ -107,14 +114,15 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   dataclasses) and `frontend.py` (`parse(export_dir) -> IRModule`,
   NAN-73). `test_frontend.py` covers the real committed export plus a
   synthetic one for every rejection path: `pytest compiler/frontend/`.
-- `compiler/codegen/` — `codegen.py` (`emit_llvm_ir(module) -> str`,
-  NAN-74): LLVM IR emission; `compute_fixed_point_multiplier()` for
-  integer-only requantization. `test_codegen.py` covers IR-validity
-  (`opt`'s verifier, unmodified `llc -mtriple=riscv32`, skipped without
-  LLVM on `PATH`) and a full compile-link-run-through-pyref check against
+- `compiler/codegen/` — `codegen.py` (`emit_llvm_ir(module, mode=...) -> str`,
+  NAN-74/75): LLVM IR emission, `compute_fixed_point_multiplier()` for
+  integer-only requantization, and `MODE_CPU_ONLY`/`MODE_CPU_NPU` (the
+  build flag, FR-17). `test_codegen.py` covers IR-validity (`opt`'s
+  verifier, unmodified `llc -mtriple=riscv32`, skipped without LLVM on
+  `PATH`), a full compile-link-run-through-pyref check against
   `quantize.py`'s reference on real test images (skipped without a
-  RISC-V toolchain): `pytest compiler/codegen/`. The CPU-only fallback
-  flag (NAN-75) and NPU-offload codegen (NAN-76) build on this.
+  RISC-V toolchain), and both modes' selection behavior: `pytest
+  compiler/codegen/`. NPU-offload codegen (NAN-76) is next.
 - `software/linker.ld` + `software/startup.s` — must match
   `interface_spec.md` §8's address map exactly; edit both in the same
   commit if the memory map ever changes.

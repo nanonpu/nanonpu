@@ -19,7 +19,8 @@ import sys
 import numpy as np
 import pytest
 
-from codegen import CodegenError, compute_fixed_point_multiplier, emit_llvm_ir
+from codegen import MODE_CPU_NPU, MODE_CPU_ONLY, CodegenError, compute_fixed_point_multiplier, emit_llvm_ir
+from ir import ARGMAX, BIAS_ADD, CPU, MATMUL, NPU, IRModule, OpIR, TensorIR
 
 FRONTEND_DIR = pathlib.Path(__file__).parent.parent / "frontend"
 QUANTIZE_DIR = pathlib.Path(__file__).parent.parent / "quantize"
@@ -230,3 +231,74 @@ def test_compiled_binary_matches_quantized_reference(tmp_path):
         assert compiled_prediction == reference_prediction, (
             f"sample {idx}: compiled={compiled_prediction}, reference={reference_prediction}"
         )
+
+
+# ---------------------------------------------------------------------------
+# Flag-selectable CPU-only vs. CPU+NPU mode (NAN-75, prd.md FR-17)
+# ---------------------------------------------------------------------------
+
+
+def _minimal_single_matmul_module(offload: str) -> IRModule:
+    """A trivial one-matmul-then-argmax module, with the matmul's offload
+    annotation set to whatever the caller wants to test."""
+    w = TensorIR(
+        name="w.bin", shape=[2, 2], dtype="int8", scale=0.1, zero_point=0,
+        data=np.array([[1, 2], [3, 4]], dtype=np.int8),
+    )
+    x = TensorIR(name="input", shape=[2], dtype="int8", scale=0.1, zero_point=0)
+    ops = [
+        OpIR(kind=MATMUL, name="mm", offload=offload, inputs=["input", "w.bin"], output="mm_acc", weight="w.bin"),
+        OpIR(kind=ARGMAX, name="am", offload=CPU, inputs=[], output=None),
+    ]
+    return IRModule(ops=ops, tensors={"w.bin": w, "input": x})
+
+
+def test_default_mode_is_cpu_only():
+    module = parse(REAL_EXPORT_DIR)
+    default_ir = emit_llvm_ir(module)
+    explicit_ir = emit_llvm_ir(module, mode=MODE_CPU_ONLY)
+    assert default_ir == explicit_ir
+
+
+def test_rejects_unrecognized_mode():
+    module = parse(REAL_EXPORT_DIR)
+    with pytest.raises(CodegenError, match="unrecognized mode"):
+        emit_llvm_ir(module, mode="gpu_offload")
+
+
+def test_cpu_only_mode_lowers_npu_marked_matmul_on_cpu_anyway():
+    """The whole point of the fallback: mode=cpu_only ignores the IR's own
+    offload annotation and always uses the CPU loop."""
+    module = _minimal_single_matmul_module(offload=NPU)
+    ir_text = emit_llvm_ir(module, mode=MODE_CPU_ONLY)
+    assert "define i32 @infer()" in ir_text
+    assert "@g_w" in ir_text  # the CPU matmul loop references the weight global directly
+
+
+def test_cpu_npu_mode_still_lowers_cpu_marked_matmul_on_cpu():
+    module = _minimal_single_matmul_module(offload=CPU)
+    ir_text = emit_llvm_ir(module, mode=MODE_CPU_NPU)
+    assert "define i32 @infer()" in ir_text
+
+
+def test_cpu_npu_mode_raises_clear_error_for_npu_marked_matmul():
+    """NAN-76 hasn't landed yet -- mode=cpu_npu must fail loudly and
+    informatively for an npu-offloaded op, not silently fall back."""
+    module = _minimal_single_matmul_module(offload=NPU)
+    with pytest.raises(CodegenError, match="NAN-76"):
+        emit_llvm_ir(module, mode=MODE_CPU_NPU)
+
+
+@pytest.mark.skipif(_LLC is None, reason="no LLVM llc found")
+def test_cpu_only_mode_on_real_export_still_lowers_via_llc(tmp_path):
+    """The real demo model's matmuls are all offload=npu in the IR; confirm
+    the cpu_only fallback still produces valid, llc-lowerable IR for it --
+    this is the actual "CPU-only binary" build FR-17 asks for."""
+    module = parse(REAL_EXPORT_DIR)
+    ir_path = tmp_path / "infer_cpu_only.ll"
+    ir_path.write_text(emit_llvm_ir(module, mode=MODE_CPU_ONLY))
+    result = subprocess.run(
+        [_LLC, "-mtriple=riscv32", str(ir_path), "-o", str(tmp_path / "infer_cpu_only.s")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, f"llc rejected the cpu_only build:\n{result.stderr}"
