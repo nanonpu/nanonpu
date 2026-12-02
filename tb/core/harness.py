@@ -69,9 +69,18 @@ async def uart_listener(dut, run):
         run.uart.append(byte)
 
 
-async def run_program(dut, max_cycles=MAX_CYCLES):
+async def run_program(dut, max_cycles=MAX_CYCLES, core=None):
+    """Reset and run until pc parks. `dut` provides clk/rst_n/uart pins;
+    `core` is the rtl/core.sv instance (default: dut itself). When the core is
+    the top level, its NPU memory port is tied idle (no NPU attached)."""
+    core = dut if core is None else core
     run = Run()
     cocotb.start_soon(Clock(dut.clk, CLK_NS, unit="ns").start())
+    if core is dut:
+        dut.npu_mem_valid.value = 0
+        dut.npu_mem_write.value = 0
+        dut.npu_mem_addr.value = 0
+        dut.npu_mem_wdata.value = 0
     dut.uart_rx.value = 1
     dut.rst_n.value = 0
     for _ in range(3):
@@ -92,25 +101,25 @@ async def run_program(dut, max_cycles=MAX_CYCLES):
             await FallingEdge(dut.clk)
             await Timer(1, unit="ns")
         run.cycles += 1
-        assert resolved(dut.pc), f"cycle {run.cycles}: pc is X"
-        pc = int(dut.pc.value)
+        assert resolved(core.pc), f"cycle {run.cycles}: pc is X"
+        pc = int(core.pc.value)
         assert pc % 4 == 0, f"cycle {run.cycles}: misaligned pc {pc:#x}"
-        assert resolved(dut.instr), f"pc {pc:#x}: fetched X"
-        opcode = int(dut.instr.value) & 0x7F
+        assert resolved(core.instr), f"pc {pc:#x}: fetched X"
+        opcode = int(core.instr.value) & 0x7F
         assert opcode in RV32I_OPCODES, f"pc {pc:#x}: not an RV32I opcode ({opcode:07b})"
-        if int(dut.reg_write.value):
-            assert resolved(dut.wb_data), f"pc {pc:#x}: writeback value is X"
+        if int(core.reg_write.value):
+            assert resolved(core.wb_data), f"pc {pc:#x}: writeback value is X"
 
         # Trace for the pyref diff, minus UART tx_busy spin iterations.
         if run.poll_pc is not None and pc == run.poll_pc:
             run.poll_pc = None
-        polls_busy = (opcode == OPCODE_LOAD and int(dut.alu_result.value) == UART_STATUS
-                      and int(dut.load_data.value) & 1)
+        polls_busy = (opcode == OPCODE_LOAD and int(core.alu_result.value) == UART_STATUS
+                      and int(core.load_data.value) & 1)
         if polls_busy:
             run.poll_pc = pc
-        rd = int(dut.rd.value)
-        if run.poll_pc is None and int(dut.reg_write.value) and rd != 0:
-            run.trace.append((pc, rd, int(dut.wb_data.value)))
+        rd = int(core.rd.value)
+        if run.poll_pc is None and int(core.reg_write.value) and rd != 0:
+            run.trace.append((pc, rd, int(core.wb_data.value)))
 
         same = same + 1 if pc == last_pc else 0
         last_pc = pc

@@ -16,7 +16,7 @@ HEX      := $(PROG_DIR)/build/$(PROGRAM).hex
 VERILOG_SOURCES += $(RTL)/nanonpu_pkg.sv $(RTL)/alu.sv $(RTL)/regfile.sv \
                    $(RTL)/decoder.sv $(RTL)/control.sv $(RTL)/pc_fetch.sv \
                    $(RTL)/branch_unit.sv $(RTL)/data_mem.sv $(RTL)/uart_tx.sv \
-                   $(RTL)/uart_rx.sv $(RTL)/mmio.sv $(RTL)/core.sv
+                   $(RTL)/uart_rx.sv $(RTL)/mmio.sv $(RTL)/mem_arbiter.sv $(RTL)/core.sv
 TOPLEVEL = core
 MODULE   = test_core
 SIM_BUILD = sim_build_$(PROGRAM)
