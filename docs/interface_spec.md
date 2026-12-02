@@ -1,11 +1,11 @@
 # nanonpu CPU — interface spec (single source of truth)
 
-Status: DRAFT — this is the spec-phase deliverable. Once a section below is
-agreed, every task can be built standalone against it without waiting on any
-other task. Most port tables, widths and timing are settled below. The
-board is picked (Digilent Basys 3, §9, NAN-48); the two remaining TBDs, the
-UART divisor and the `led` width, are now just parameters to fill in under
-NAN-63. Everything else is ready for review.
+Status: **locked** (NAN-63). There are no open TBDs. The board is the
+Digilent Basys 3 (§9, NAN-48), the UART divisor is 54 at 100 MHz (§8, §9),
+`led` is 16 bits (§9), and the NPU register block is locked (§8, NAN-64).
+Every task can be built against this file without waiting on another. A
+change to the contract is a PR that edits this file, and `nanonpu_pkg.sv`
+if an encoding moves, together.
 
 This file is the human-readable half of the contract. The code-level half —
 shared encodings that RTL modules actually `import` so they can't drift from
@@ -259,7 +259,7 @@ Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
 | Main memory   | `MAIN_MEM_BASE` = `0x0000_0000`      | `MAIN_MEM_SIZE` = `0x0001_0000` (64 KiB, 16384 words) |
 | UART          | `MMIO_UART_BASE` = `0x1000_0000`     | `MMIO_UART_SIZE` = 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000`| `MMIO_CYCLE_CNT_SIZE` = 8 B |
-| NPU registers (NAN-64 proposal) | `MMIO_NPU_BASE` = `0x1000_2000` | `MMIO_NPU_SIZE` = 32 B |
+| NPU registers (NAN-64) | `MMIO_NPU_BASE` = `0x1000_2000` | `MMIO_NPU_SIZE` = 32 B |
 
 Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
 assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
@@ -300,7 +300,8 @@ Writes to STATUS, RXDATA and the counter are ignored.
 
 UART: 115200 8N1, LSB first. Divisor = `CLK_FREQ_HZ / 16 / BAUD_RATE`,
 rounded to the nearest integer (54 at 100 MHz). One bit = 16 × divisor
-clocks = 864, which is 0.5% slow. RX synchronizes the pin through two flops
+clocks = 864, which is 115,741 baud, 0.47% fast. `CLK_FREQ_HZ` must be
+the clock `mmio` actually runs on (§9 has the divisor for each candidate). RX synchronizes the pin through two flops
 and re-checks the start bit at half a bit, so shorter glitches are ignored.
 It samples each bit mid-bit and drops frames whose stop bit is 0. A new byte
 overwrites an unread one, and there's no overrun flag. `rx_ready` rises in the
@@ -313,7 +314,8 @@ changed (the standard `rdcycleh` idiom). There is no latch.
 
 ### NPU registers
 
-Proposed in NAN-64 for review by the NPU, compiler, and CPU/MMIO owners.
+Locked in NAN-64. Base `MMIO_NPU_BASE` = `0x1000_2000` (`nanonpu_pkg.sv`).
+`mmio.hit` doesn't cover this window yet; NAN-70 adds it.
 Software accesses this block with aligned 32-bit RV32I `lw` and `sw`.
 Reserved bits read zero and writes to them have no effect. The CPU must
 use word accesses even though the input matrices contain bytes.
@@ -364,7 +366,7 @@ Write START, poll for DONE or ERROR, and on DONE load the word at
 | rst_btn     | in  | 1     | reset button/switch                  |
 | uart_tx_pin | out | 1     | UART TX to USB-serial bridge         |
 | uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
-| led         | out | TBD (NAN-63; board has 16) | status LEDs     |
+| led         | out | 16    | status LEDs, `led[i]` = board LED *i* |
 
 Spec-phase scope: blink + UART-echo test only, independent of the CPU core
 (which isn't wired in until the bring-up phase).
@@ -387,14 +389,29 @@ character and check that the board sends the same character back.
 | Block RAM | 50 × 36 Kb (1,800 Kb ≈ 225 KiB) | 64 KiB main memory = 16 × 36 Kb blocks | ✅ ~32% used, room for NPU buffers |
 | Distributed (LUT) RAM | ~400 Kb (~50 KiB) | 64 KiB with combinational reads | ❌ Doesn't fit, so memory Plan B (§7, NAN-85) |
 | Oscillator | 100 MHz | CPU clock | CPU runs at ~25 MHz derived from it (§7) |
-| User LEDs | 16 | `led` | Width set in NAN-63 |
+| User LEDs | 16 | `led[15:0]` | ✅ All 16 pinned in `fpga/constraints.xdc` |
 | UART | USB-UART bridge on the programming micro-USB | `uart_tx_pin`/`uart_rx_pin` | ✅ No separate adapter |
 
 Figures are from the Basys 3 reference manual and the 7-series datasheet
-(DS180). The UART divisor is set in NAN-63 using the §8 formula. Clocking
-the UART from 100 MHz gives a divisor of 54, with 0.5% baud error. Clocking
-it from the 25 MHz CPU clock gives 14, with about 3% error, which is
-marginal. So prefer 100 MHz.
+(DS180).
+
+**UART divisor (NAN-63).** The formula is `round(CLK_FREQ_HZ / 16 / 115200)`
+(§8). The UART modules compute it themselves from the `CLK_FREQ_HZ` and
+`BAUD_RATE` parameters, so no number is hardcoded anywhere. Today's value
+is **54**, with everything on the 100 MHz oscillator, as in `fpga_top`'s
+echo test. When NAN-85 moves the CPU, and with it `mmio`, onto a slower
+clock, set `CLK_FREQ_HZ` to that clock:
+
+| `mmio` clock | Divisor | Actual baud | Error |
+|---|---|---|---|
+| 100 MHz | 54 | 115,741 | +0.47% |
+| 50 MHz (100 / 2) | 27 | 115,741 | +0.47% |
+| 33.33 MHz (100 / 3) | 18 | 115,741 | +0.47% |
+| 25 MHz (100 / 4) | 14 | 111,607 | −3.12% |
+
+The 25 MHz row is marginal: it is still inside what mid-bit sampling
+tolerates in theory, but `tb/mmio` only checks ±2.5%. If timing closure
+allows it, pick 33.33 MHz or faster for NAN-85.
 
 ### NPU array sizing
 

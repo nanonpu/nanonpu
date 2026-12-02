@@ -291,12 +291,13 @@ code. See `docs/prd.md` §13 for the full table.
   - [ ] Register-write log diffs cleanly against an RTL simulation trace
 
 #### NAN-63 · Finalize interface_spec.md: resolve remaining TBDs
-- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-60 · interface_spec §8–9
+- **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-cpu`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-60 · **Status: Done** · interface_spec §8–9
 - UART baud divisor, LED width, DRAFT status.
+- **Result:** the divisor is 54 at 100 MHz (+0.47%), with a per-clock table in §9 for NAN-85's clock choice. `led` is 16 bits. The spec and `nanonpu_pkg.sv` are marked locked. Also added the missing `MMIO_NPU_BASE`/`SIZE` to `nanonpu_pkg.sv`, and corrected §8's baud error ("0.5% slow" is actually 0.47% fast).
 - **Acceptance:**
-  - [ ] UART baud divisor computed and recorded
-  - [ ] LED width recorded
-  - [ ] DRAFT status removed from `docs/interface_spec.md`
+  - [x] UART baud divisor computed and recorded
+  - [x] LED width recorded
+  - [x] DRAFT status removed from `docs/interface_spec.md`
 
 #### NAN-85 · data_mem: switch to synchronous-read block RAM (memory Plan B) for Basys 3
 - **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none (found in NAN-48) · Blocks: NAN-60 · PRD §9 memory Plan B, interface_spec §5, §7
