@@ -302,11 +302,16 @@ code. See `docs/prd.md` §13 for the full table.
 #### NAN-85 · data_mem: switch to synchronous-read block RAM (memory Plan B) for Basys 3
 - **Owner:** Sarvesh · **P0** (Highest) · Size M · Labels: `area-cpu` · Blocked by: none (found in NAN-48) · Blocks: NAN-60 · PRD §9 memory Plan B, interface_spec §5, §7
 - 64 KiB doesn't fit in the Basys 3's LUT RAM, so main memory must be synchronous-read BRAM. Fetch reads `pc_next` on the rising edge; the data port reads/writes on the falling edge; the CPU clock is ~25 MHz. Best done alongside NAN-57, so the integrated core simulates with real memory timing.
+- **Result:** `data_mem` is sync-read dual-port BRAM (fetch on the rising edge from `pc_next`, data on the falling edge) in Vivado's byte-write TDP template. The integrated core still passes everything on this timing, at the same cycle counts:
+  - the 38/38 official RV32I suite
+  - both `tb/core` programs, bit-exact against `pyref`
+
+  The CPU clock generation in `fpga_top` moved to NAN-60, where the core goes into `fpga_top`.
 - **Acceptance:**
-  - [ ] `data_mem.sv` uses sync-read dual-port timing and infers BRAM in Vivado (no LUT-RAM fallback)
-  - [ ] `pc_fetch.sv` exposes `pc_next`, and its testbench covers it
-  - [ ] `tb/data_mem` updated and passing
-  - [ ] `docs/interface_spec.md` §5/§7 and `docs/cpu.md` match what was built
+  - [ ] `data_mem.sv` uses sync-read dual-port timing ✅ and infers BRAM in Vivado (no LUT-RAM fallback). ⏳ Not yet confirmed: no Vivado on the dev machine. Check the utilization report in NAN-60's first synthesis.
+  - [x] `pc_fetch.sv` exposes `pc_next`, and its testbench covers it
+  - [x] `tb/data_mem` updated and passing
+  - [x] `docs/interface_spec.md` §5/§7 and `docs/cpu.md` match what was built
 
 ### EP-NPU · NPU — [NAN-45](https://sharibmasum.atlassian.net/browse/NAN-45)
 

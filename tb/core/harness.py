@@ -86,7 +86,11 @@ async def run_program(dut, max_cycles=MAX_CYCLES):
     last_pc, same = None, 0
     while run.cycles < max_cycles:
         if run.cycles:
-            await FallingEdge(dut.clk)             # combinational paths settled
+            # Sample in the second half of the cycle: the BRAM data port
+            # reads on the falling edge, so a load's value (and wb_data)
+            # only settles just after it.
+            await FallingEdge(dut.clk)
+            await Timer(1, unit="ns")
         run.cycles += 1
         assert resolved(dut.pc), f"cycle {run.cycles}: pc is X"
         pc = int(dut.pc.value)

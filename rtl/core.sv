@@ -3,9 +3,13 @@
 // wiring this file adds on top of the module contracts, and docs/cpu.md for
 // why.
 //
-// One instruction per clock: fetch at `pc`, decode, read registers, execute,
-// access memory/MMIO, and write back on the next rising edge, which also
-// moves `pc`.
+// One instruction per clock, split by the block-RAM memory (NAN-85):
+//   rising edge   pc <- pc_next, and the BRAM fetch port latches pc_next, so
+//                 instr is the word at pc for the whole cycle
+//   first half    decode, register read, ALU computes the load/store address
+//   falling edge  the BRAM data port reads or writes that address
+//   second half   the loaded value settles into the writeback mux
+//   next rising   the register write commits and pc moves on
 
 import nanonpu_pkg::*;
 
@@ -22,7 +26,7 @@ module core #(
 );
 
     // ---- Fetch -----------------------------------------------------------
-    logic [31:0] pc, pc_plus4, instr;
+    logic [31:0] pc, pc_plus4, pc_next, instr;
     logic        branch_taken;
     logic [31:0] target;
 
@@ -52,7 +56,8 @@ module core #(
         .jump_taken    (jump),
         .jump_target   (target),
         .pc            (pc),
-        .pc_plus4      (pc_plus4)
+        .pc_plus4      (pc_plus4),
+        .pc_next       (pc_next)
     );
 
     decoder u_dec (
@@ -132,7 +137,7 @@ module core #(
     // lanes from addr[1:0] + funct3.
     data_mem #(.DEPTH_WORDS(MEM_DEPTH_WORDS), .INIT_FILE(MEM_INIT_FILE)) u_mem (
         .clk        (clk),
-        .instr_addr (pc),
+        .instr_addr (pc_next),    // BRAM fetch latches the next PC on the rising edge
         .instr_data (instr),
         .addr       (alu_result),
         .write_data (rs2_data),
