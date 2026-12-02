@@ -399,11 +399,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] A build flag selects CPU-only vs. CPU+NPU for the same source model — `MODE_CPU_NPU` honors each op's `offload` and raises a clear "see NAN-76" error for NPU-marked ops until that codegen lands
 
 #### NAN-76 · Compiler: NPU-offload codegen
-- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler`, `gate-G1` · Blocked by: NAN-74, NAN-64, NAN-66 · Blocks: NAN-77 · PRD §5 FR-16
-- `compiler/codegen/`.
+- **Owner:** Sharib · **P2** (Medium) · Size L · Labels: `area-compiler`, `gate-G1` · Blocked by: NAN-74, NAN-64, NAN-66 · Blocks: NAN-77 · **Status: Done** · PRD §5 FR-16
+- `compiler/codegen/`. `_emit_matmul_npu()` writes operand/result addresses and `M`/`K`/`N` into the NPU registers, sets START, and polls DONE/ERROR — the same register sequence as `software/programs/npu_driver.S` (NAN-68) and `pyref.py`'s simulator (NAN-66). All NPU-register accesses are `volatile` so `llc` can't hoist the poll loop's load.
 - **Acceptance:**
-  - [ ] Every matmul/conv node lowers to NAN-64's register sequence
-  - [ ] Validated against NAN-66's simulator before trusting it on hardware
+  - [x] Every matmul/conv node lowers to NAN-64's register sequence
+  - [x] Validated against NAN-66's simulator before trusting it on hardware (end-to-end compile-link-run through `pyref.py` on real MNIST images, matching `quantize.py`'s reference)
 
 #### NAN-77 · Validate compiler output against pyref.py end to end
 - **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-75, NAN-76 · Blocks: NAN-78 · PRD §5 FR-18

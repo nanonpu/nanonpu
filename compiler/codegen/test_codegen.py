@@ -281,12 +281,21 @@ def test_cpu_npu_mode_still_lowers_cpu_marked_matmul_on_cpu():
     assert "define i32 @infer()" in ir_text
 
 
-def test_cpu_npu_mode_raises_clear_error_for_npu_marked_matmul():
-    """NAN-76 hasn't landed yet -- mode=cpu_npu must fail loudly and
-    informatively for an npu-offloaded op, not silently fall back."""
+def test_cpu_npu_mode_lowers_npu_marked_matmul_to_register_pokes():
+    """NAN-76: an npu-offloaded matmul under mode=cpu_npu gets the register-
+    poke lowering, not the CPU loop, and pokes every register in
+    docs/interface_spec.md's NPU-registers table."""
     module = _minimal_single_matmul_module(offload=NPU)
-    with pytest.raises(CodegenError, match="NAN-76"):
-        emit_llvm_ir(module, mode=MODE_CPU_NPU)
+    ir_text = emit_llvm_ir(module, mode=MODE_CPU_NPU)
+    assert "define i32 @infer()" in ir_text
+    # The CPU loop's per-element getelementptr/load dance over the weight
+    # global should be absent; only its address is taken (ptrtoint).
+    assert f"getelementptr [{4} x i8], ptr @g_w" not in ir_text
+    assert "ptrtoint ptr @g_w to i32" in ir_text
+    for addr in (0x10002008, 0x1000200C, 0x10002010, 0x10002014, 0x10002018, 0x1000201C, 0x10002000):
+        assert f"inttoptr (i32 {addr} to ptr)" in ir_text
+    assert f"store volatile i32 1, ptr inttoptr (i32 {0x10002000} to ptr)" in ir_text  # NPU_CTRL = START
+    assert f"load volatile i32, ptr inttoptr (i32 {0x10002004} to ptr)" in ir_text  # NPU_STATUS
 
 
 @pytest.mark.skipif(_LLC is None, reason="no LLVM llc found")
@@ -302,3 +311,123 @@ def test_cpu_only_mode_on_real_export_still_lowers_via_llc(tmp_path):
         capture_output=True, text=True,
     )
     assert result.returncode == 0, f"llc rejected the cpu_only build:\n{result.stderr}"
+
+
+@pytest.mark.skipif(_LLC is None, reason="no LLVM llc found")
+def test_cpu_npu_mode_on_real_export_lowers_via_llc(tmp_path):
+    """NAN-76: the real demo model's matmuls are offload=npu, so this is the
+    actual "CPU+NPU binary" build FR-16/FR-17 ask for -- confirm unmodified
+    llc still lowers it with no manual patching (no custom opcode, prd.md
+    §3's locked decision)."""
+    module = parse(REAL_EXPORT_DIR)
+    ir_path = tmp_path / "infer_cpu_npu.ll"
+    ir_path.write_text(emit_llvm_ir(module, mode=MODE_CPU_NPU))
+    result = subprocess.run(
+        [_LLC, "-mtriple=riscv32", str(ir_path), "-o", str(tmp_path / "infer_cpu_npu.s")],
+        capture_output=True, text=True,
+    )
+    assert result.returncode == 0, f"llc rejected the cpu_npu build:\n{result.stderr}"
+
+
+@pytest.mark.skipif(_LLC is None or _RISCV_GCC is None, reason="needs llc and a RISC-V toolchain")
+def test_npu_offload_binary_matches_quantized_reference(tmp_path):
+    """Full NAN-76 validation against NAN-66's simulator (prd.md's locked
+    decision: compiler/NPU-driver work validates against pyref's simulated
+    NPU register model before real RTL, docs/prd.md §3): emit IR in
+    mode=cpu_npu, lower it, link it, run it through pyref.py (which
+    executes the register-poke sequence against its NPU simulator, not the
+    CPU loop), and check the predicted digit matches quantize.py's own
+    reference -- the same end-to-end shape as
+    test_compiled_binary_matches_quantized_reference, but exercising the
+    NPU-offload codegen path instead of the CPU-only fallback."""
+    import quantize as q
+    import pyref
+    from train import get_mnist_datasets
+
+    module = parse(REAL_EXPORT_DIR)
+    ir_path = tmp_path / "infer_npu.ll"
+    ir_path.write_text(emit_llvm_ir(module, mode=MODE_CPU_NPU))
+    asm_path = tmp_path / "infer_npu.s"
+    subprocess.run([_LLC, "-mtriple=riscv32", str(ir_path), "-o", str(asm_path)], check=True)
+
+    _, test_set = get_mnist_datasets()
+    input_scale = module.tensors["input"].scale
+    w1, b1 = module.tensors["fc1_weight_int8.bin"], module.tensors["fc1_bias_int32.bin"]
+    w2, b2 = module.tensors["fc2_weight_int8.bin"], module.tensors["fc2_bias_int32.bin"]
+    hidden_scale = module.tensors["hidden"].scale
+
+    libgcc = subprocess.run(
+        [_RISCV_GCC, "-print-libgcc-file-name", "-march=rv32i", "-mabi=ilp32"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+
+    sample_indices = [0, 1, 2, 3, 4]
+    for idx in sample_indices:
+        img, label = test_set[idx]
+        x = img.view(-1).numpy()
+        x_q = _quantize_image(x, input_scale)
+
+        header_path = tmp_path / f"npu_test_image_{idx}.h"
+        header_path.write_text(
+            f"const signed char TEST_IMAGE_{idx}[784] = {{"
+            + ",".join(str(int(v)) for v in x_q) + "};\n"
+        )
+        driver_path = tmp_path / f"npu_driver_{idx}.c"
+        driver_path.write_text(
+            f'#include "npu_test_image_{idx}.h"\n'
+            "extern signed char g_input[784];\n"
+            "extern int infer(void);\n"
+            "volatile int predicted_digit;\n"
+            "int main(void) {\n"
+            f"    for (int i = 0; i < 784; i++) g_input[i] = TEST_IMAGE_{idx}[i];\n"
+            "    predicted_digit = infer();\n"
+            "    return 0;\n"
+            "}\n"
+        )
+        elf_path = tmp_path / f"infer_npu_{idx}.elf"
+        subprocess.run(
+            [
+                _RISCV_GCC, "-march=rv32i", "-mabi=ilp32", "-nostdlib", "-nostartfiles",
+                "-ffreestanding", "-O2",
+                "-Wl,-T," + str(REPO_ROOT / "software" / "linker.ld"),
+                str(REPO_ROOT / "software" / "startup.s"), str(asm_path), str(driver_path), libgcc,
+                "-o", str(elf_path),
+            ],
+            check=True, capture_output=True, text=True,
+        )
+
+        nm_out = subprocess.run(
+            [_RISCV_GCC.replace("gcc", "nm"), str(elf_path)], capture_output=True, text=True, check=True
+        ).stdout
+        addr = None
+        for line in nm_out.splitlines():
+            if line.endswith("predicted_digit"):
+                addr = int(line.split()[0], 16)
+        assert addr is not None, "predicted_digit symbol not found in linked ELF"
+
+        bin_path = tmp_path / f"infer_npu_{idx}.bin"
+        subprocess.run(
+            [str(REPO_ROOT / "software" / "elf2mem.sh"), str(elf_path), str(tmp_path / f"infer_npu_{idx}")],
+            check=True, capture_output=True, text=True,
+        )
+        image_bytes = bin_path.read_bytes()
+
+        state = pyref.CpuState()
+        state.memory[: len(image_bytes)] = image_bytes
+        for _ in range(2_000_000):
+            pc_before = state.pc
+            pyref.step(state)
+            if state.pc == pc_before:
+                break
+        compiled_prediction = int.from_bytes(
+            state.memory[addr : addr + 4], "little", signed=True
+        )
+
+        logits = q.quantized_forward(
+            x[None, :], w1.data, b1.data, b1.scale, w2.data, b2.data, b2.scale, input_scale, hidden_scale
+        )
+        reference_prediction = int(logits.argmax())
+
+        assert compiled_prediction == reference_prediction, (
+            f"sample {idx}: compiled={compiled_prediction}, reference={reference_prediction}"
+        )
