@@ -22,7 +22,7 @@ if {![file exists $hex]} {
 
 # Package first: every module imports nanonpu_pkg.
 set sources {nanonpu_pkg alu regfile decoder control pc_fetch branch_unit
-             data_mem uart_tx uart_rx mmio core fpga_top}
+             data_mem uart_tx uart_rx mmio mem_arbiter core fpga_top}
 set files {}
 foreach s $sources { lappend files [file join $rtl_dir "$s.sv"] }
 read_verilog -sv $files

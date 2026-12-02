@@ -51,10 +51,18 @@ module fpga_top #(
         .CLK_FREQ_HZ   (CPU_CLK_HZ),
         .BAUD_RATE     (115_200)
     ) u_core (
-        .clk     (clk_cpu),
-        .rst_n   (rst_n),
-        .uart_tx (uart_tx_pin),
-        .uart_rx (uart_rx_pin)
+        .clk           (clk_cpu),
+        .rst_n         (rst_n),
+        .uart_tx       (uart_tx_pin),
+        .uart_rx       (uart_rx_pin),
+        // No NPU on the board yet: its memory port is tied idle. NAN-70
+        // connects npu.sv here (wiring example: tb/arbitration/arb_top.sv).
+        .npu_mem_valid (1'b0),
+        .npu_mem_write (1'b0),
+        .npu_mem_addr  (32'd0),
+        .npu_mem_wdata (32'd0),
+        .npu_mem_ready (),
+        .npu_mem_rdata ()
     );
 
     // ---- LEDs ---------------------------------------------------------------

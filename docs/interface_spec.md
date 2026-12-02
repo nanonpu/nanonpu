@@ -389,7 +389,8 @@ Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 - **Reset:** the center button asserts reset immediately; it releases
   through a 2-flop synchronizer on `clk_cpu`.
 - **`core`** runs with `CLK_FREQ_HZ` = 25 MHz and `BAUD_RATE` = 115200. Its
-  UART drives `uart_tx_pin`/`uart_rx_pin` directly.
+  UART drives `uart_tx_pin`/`uart_rx_pin` directly. Its NPU memory port
+  (§12) is tied idle until NAN-70 adds the NPU.
 - **LEDs:** `led[0]` blinks at about 1.49 Hz from the 100 MHz oscillator
   (the board clock is alive); `led[1]` is on while the core is out of reset;
   the rest are off.
