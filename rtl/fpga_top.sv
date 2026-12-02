@@ -1,41 +1,67 @@
-// Standalone Basys 3 clock/reset, LED blink, and UART echo.
-module fpga_top (
+// Basys 3 top level: the integrated RV32I core (rtl/core.sv) on the board.
+// See docs/interface_spec.md §9.
+//
+//   clk_ext 100 MHz --/4--> clk_cpu 25 MHz --> core (and its UART/MMIO)
+//
+// The CPU clock is an even divide of the oscillator, so it has a 50% duty
+// cycle. That matters because the core uses both edges: block-RAM fetch on
+// the rising edge and the data port on the falling edge (§7). Vivado puts it
+// on a global clock buffer; fpga/constraints.xdc declares it as a generated
+// clock so timing is checked against 25 MHz.
+//
+// The program is baked into the bitstream's block RAM from MEM_INIT_FILE
+// (software/elf2mem.sh .hex), so the board runs it straight out of reset.
+//
+// LEDs: led[0] blinks from the 100 MHz oscillator (about 1.49 Hz, so the
+// board clock is alive), led[1] is on while the core is out of reset, and
+// the rest are off.
+
+module fpga_top #(
+    parameter MEM_INIT_FILE = ""
+) (
     input  logic        clk_ext,
     input  logic        rst_btn,
     output logic        uart_tx_pin,
     input  logic        uart_rx_pin,
     output logic [15:0] led
 );
-    // Assert reset immediately, release it on the board clock.
-    (* ASYNC_REG = "TRUE" *) logic [1:0] reset_sync;
+
+    localparam int CPU_CLK_HZ = 25_000_000;
+
+    // ---- 25 MHz CPU clock -------------------------------------------------
+    logic [1:0] clk_div = '0;
+    logic       clk_cpu;
+
+    always_ff @(posedge clk_ext) clk_div <= clk_div + 2'd1;
+    assign clk_cpu = clk_div[1];
+
+    // ---- Reset: asserts immediately, releases on the CPU clock -----------
+    (* ASYNC_REG = "TRUE" *) logic [1:0] rst_sync;
     logic rst_n;
-    always_ff @(posedge clk_ext or posedge rst_btn) begin
-        if (rst_btn) reset_sync <= '0;
-        else         reset_sync <= {reset_sync[0], 1'b1};
-    end
-    assign rst_n = reset_sync[1];
 
+    always_ff @(posedge clk_cpu or posedge rst_btn) begin
+        if (rst_btn) rst_sync <= '0;
+        else         rst_sync <= {rst_sync[0], 1'b1};
+    end
+    assign rst_n = rst_sync[1];
+
+    // ---- The CPU ----------------------------------------------------------
+    core #(
+        .MEM_INIT_FILE (MEM_INIT_FILE),
+        .CLK_FREQ_HZ   (CPU_CLK_HZ),
+        .BAUD_RATE     (115_200)
+    ) u_core (
+        .clk     (clk_cpu),
+        .rst_n   (rst_n),
+        .uart_tx (uart_tx_pin),
+        .uart_rx (uart_rx_pin)
+    );
+
+    // ---- LEDs ---------------------------------------------------------------
     // 100 MHz / 2^26 gives LED0 about 1.49 full blink cycles per second.
-    logic [25:0] blink_counter;
-    always_ff @(posedge clk_ext or negedge rst_n) begin
-        if (!rst_n) blink_counter <= '0;
-        else        blink_counter <= blink_counter + 1'b1;
-    end
-    assign led = {15'b0, blink_counter[25]};
+    logic [25:0] blink_counter = '0;
+    always_ff @(posedge clk_ext) blink_counter <= blink_counter + 1'b1;
 
-    logic [7:0] rx_data;
-    logic rx_ready, tx_busy, echo_start;
+    assign led = {14'b0, rst_n, blink_counter[25]};
 
-    // Acknowledge the received byte on the same edge that TX accepts it.
-    assign echo_start = rx_ready && !tx_busy;
-
-    uart_rx rx (
-        .clk(clk_ext), .rst_n(rst_n), .rx(uart_rx_pin),
-        .data(rx_data), .data_ready(rx_ready), .data_read_ack(echo_start)
-    );
-
-    uart_tx tx (
-        .clk(clk_ext), .rst_n(rst_n), .data(rx_data),
-        .start(echo_start), .busy(tx_busy), .tx(uart_tx_pin)
-    );
 endmodule

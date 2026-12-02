@@ -1,7 +1,7 @@
 """MMIO testbench — see docs/interface_spec.md §8.
 
-Runs at the real board numbers (100 MHz clock, 115200 baud, so the §8
-divisor is 54 and one UART bit is 16 * 54 = 864 clocks). The UART side is
+Runs at 100 MHz and 115200 baud, so one UART bit is round(100e6 / 115200)
+= 868 clocks (§8). The UART side is
 checked bit-by-bit against a Python 8N1 model that drives / samples the
 uart_rx / uart_tx pins directly, independent of the RTL.
 """
@@ -14,8 +14,8 @@ from cocotb.triggers import FallingEdge, RisingEdge, Timer
 from cocotb.utils import get_sim_time
 
 CLK_NS = 10                       # 100 MHz
-DIV = round(100_000_000 / 16 / 115_200)
-BIT_NS = 16 * DIV * CLK_NS        # 8640 ns
+CLKS_PER_BIT = round(100_000_000 / 115_200)   # 868
+BIT_NS = CLKS_PER_BIT * CLK_NS                # 8680 ns
 
 UART_BASE = 0x1000_0000
 UART_TXDATA = UART_BASE + 0x0
@@ -101,7 +101,7 @@ async def uart_send(dut, byte, bit_ns=BIT_NS, stop=1):
 
 
 async def wait_rx_ready(dut, timeout_bits=3):
-    for _ in range(timeout_bits * 16 * DIV):
+    for _ in range(timeout_bits * CLKS_PER_BIT):
         if (await bus_read(dut, UART_STATUS)) & RX_READY:
             return
     raise AssertionError("rx_ready never set")
@@ -175,7 +175,7 @@ async def test_cycle_counter_carries_into_high_word(dut):
 
 @cocotb.test()
 async def test_uart_tx_frames_and_bit_period(dut):
-    """Bytes written to TXDATA come out as correct 8N1 frames at exactly 864 clocks per bit."""
+    """Bytes written to TXDATA come out as correct 8N1 frames at exactly 868 clocks per bit."""
     await reset(dut)
     # 0x01 → start(0) then bit0=1: the line rises exactly one bit after the start edge.
     async def first_bit_width():
@@ -211,7 +211,7 @@ async def test_uart_tx_write_while_busy_is_dropped(dut):
     assert got == 0x3C
     while (await bus_read(dut, UART_STATUS)) & TX_BUSY:
         pass
-    for _ in range(2 * 16 * DIV):           # no second frame follows
+    for _ in range(2 * CLKS_PER_BIT):       # no second frame follows
         await RisingEdge(dut.clk)
         assert int(dut.uart_tx.value) == 1
 

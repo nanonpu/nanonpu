@@ -1,6 +1,10 @@
 # Basys 3 pin assignments from Digilent's Basys-3-Master.xdc.
 set_property -dict {PACKAGE_PIN W5 IOSTANDARD LVCMOS33} [get_ports clk_ext]
 create_clock -name sys_clk -period 10.000 [get_ports clk_ext]
+# 25 MHz CPU clock = clk_ext / 4 from fpga_top's divider (NAN-60). The core
+# uses both of its edges, so each half-cycle (20 ns) is checked.
+create_generated_clock -name clk_cpu -source [get_ports clk_ext] -divide_by 4 \
+    [get_pins {clk_div_reg[1]/Q}]
 set_property -dict {PACKAGE_PIN U18 IOSTANDARD LVCMOS33} [get_ports rst_btn]
 set_property -dict {PACKAGE_PIN B18 IOSTANDARD LVCMOS33} [get_ports uart_rx_pin]
 set_property -dict {PACKAGE_PIN A18 IOSTANDARD LVCMOS33} [get_ports uart_tx_pin]

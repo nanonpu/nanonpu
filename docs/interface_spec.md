@@ -1,8 +1,10 @@
 # nanonpu CPU — interface spec (single source of truth)
 
 Status: **locked** (NAN-63). There are no open TBDs. The board is the
-Digilent Basys 3 (§9, NAN-48), the UART divisor is 54 at 100 MHz (§8, §9),
-`led` is 16 bits (§9), and the NPU register block is locked (§8, NAN-64).
+Digilent Basys 3 (§9, NAN-48), the UART bit period is `round(CLK_FREQ_HZ /
+BAUD_RATE)` clocks (217 at the 25 MHz CPU clock, §8, §9; changed from the
+16× divisor in NAN-60), `led` is 16 bits (§9), and the NPU register block
+is locked (§8, NAN-64).
 Every task can be built against this file without waiting on another. A
 change to the contract is a PR that edits this file, and `nanonpu_pkg.sv`
 if an encoding moves, together.
@@ -304,10 +306,12 @@ Registers are word-aligned; `addr[1:0]` is ignored, so use `lw`/`sw` (an
 
 Writes to STATUS, RXDATA and the counter are ignored.
 
-UART: 115200 8N1, LSB first. Divisor = `CLK_FREQ_HZ / 16 / BAUD_RATE`,
-rounded to the nearest integer (54 at 100 MHz). One bit = 16 × divisor
-clocks = 864, which is 115,741 baud, 0.47% fast. `CLK_FREQ_HZ` must be
-the clock `mmio` actually runs on (§9 has the divisor for each candidate). RX synchronizes the pin through two flops
+UART: 115200 8N1, LSB first. One bit = `round(CLK_FREQ_HZ / BAUD_RATE)`
+clocks: 217 at the 25 MHz CPU clock (115,207 baud, +0.006%), or 868 at
+100 MHz. `CLK_FREQ_HZ` must be the clock `mmio` actually runs on (§9).
+Before NAN-60 this was 16 × `round(CLK_FREQ_HZ / 16 / BAUD_RATE)`. That
+gave −3.12% at 25 MHz, and the 16× bought nothing, since RX counts clocks
+rather than oversampling. RX synchronizes the pin through two flops
 and re-checks the start bit at half a bit, so shorter glitches are ignored.
 It samples each bit mid-bit and drops frames whose stop bit is 0. A new byte
 overwrites an unread one, and there's no overrun flag. `rx_ready` rises in the
@@ -374,50 +378,72 @@ Write START, poll for DONE or ERROR, and on DONE load the word at
 | uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
 | led         | out | 16    | status LEDs, `led[i]` = board LED *i* |
 
-Spec-phase scope: blink + UART-echo test only, independent of the CPU core
-(which isn't wired in until the bring-up phase).
+Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
+(passed to `core`, §11).
+
+**Contents (NAN-60): the integrated core on the board.**
+- **Clock:** `clk_ext` (100 MHz) ÷ 4 → `clk_cpu` = **25 MHz**. An even
+  divide gives a 50% duty cycle, which the core needs because block RAM uses
+  both edges (§7). `fpga/constraints.xdc` declares it as a generated clock,
+  so timing is checked at 25 MHz, with 20 ns per half-cycle.
+- **Reset:** the center button asserts reset immediately; it releases
+  through a 2-flop synchronizer on `clk_cpu`.
+- **`core`** runs with `CLK_FREQ_HZ` = 25 MHz and `BAUD_RATE` = 115200. Its
+  UART drives `uart_tx_pin`/`uart_rx_pin` directly.
+- **LEDs:** `led[0]` blinks at about 1.49 Hz from the 100 MHz oscillator
+  (the board clock is alive); `led[1]` is on while the core is out of reset;
+  the rest are off.
+
+`tb/fpga_top` simulates exactly this design: the 100 MHz clock, the reset
+button, and `hello.hex` in block RAM. It reads the program's output off
+`uart_tx_pin` at 115200 baud.
 
 **Board: Digilent Basys 3, AMD/Xilinx Artix-7 XC7A35T-1CPG236C** (NAN-48).
 Toolchain: Vivado ML Standard (free; covers the 35T).
 
-Run the standalone bring-up build in a Vivado Tcl shell with
-`source fpga/build.tcl` from the repo root, or run `bash fpga/build.sh`
-with Vivado on PATH. The bitstream is `fpga/build/fpga_top.bit`.
-Program it over the Basys 3 USB-JTAG connection in Hardware Manager.
-Hold the center button to reset the design, then release it. LED0 should
-blink at about 1.49 Hz. In a serial terminal, open the board COM port
-at 115200 baud, 8N1, with flow control and local echo disabled. Type a
-character and check that the board sends the same character back.
+**Build and run on the board:**
+1. In WSL, build the program image: `make -C software/programs`. This
+   writes `software/programs/build/hello.hex`.
+2. With Vivado on PATH, build the bitstream: `bash fpga/build.sh`, or
+   `bash fpga/build.sh <program>` for another image. You can also run
+   `source fpga/build.tcl` in a Vivado Tcl shell from the repo root.
+3. Check the line the build prints, `nanonpu: … RAMB36=<n> … WNS=<ns>`.
+   Expect `RAMB36=16`, meaning main memory landed in block RAM (NAN-85),
+   and `WNS ≥ 0`, meaning timing closed at 25 MHz. The full reports are in
+   `fpga/build/utilization.rpt` and `fpga/build/timing.rpt`.
+4. Program `fpga/build/fpga_top.bit` over the Basys 3 USB-JTAG connection
+   in Hardware Manager.
+5. Open the board's COM port in a serial terminal at 115200 baud, 8N1,
+   with no flow control.
+6. Press and release the center button. LED1 lights, and the terminal
+   shows `hello.c`'s output, ending in `DONE`.
 
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|
 | DSP48E1 slices | 90 | 64 for the 8×8 int8 MAC array (NAN-65, FR-09) | 26 slices of estimated headroom |
 | Block RAM | 50 × 36 Kb (1,800 Kb ≈ 225 KiB) | 64 KiB main memory = 16 × 36 Kb blocks | ✅ ~32% used, room for NPU buffers |
 | Distributed (LUT) RAM | ~400 Kb (~50 KiB) | 64 KiB with combinational reads | ❌ Doesn't fit, so memory Plan B (§7, NAN-85) |
-| Oscillator | 100 MHz | CPU clock | CPU runs at ~25 MHz derived from it (§7) |
+| Oscillator | 100 MHz | CPU clock | CPU runs at 25 MHz (÷4) derived from it (§7) |
 | User LEDs | 16 | `led[15:0]` | ✅ All 16 pinned in `fpga/constraints.xdc` |
 | UART | USB-UART bridge on the programming micro-USB | `uart_tx_pin`/`uart_rx_pin` | ✅ No separate adapter |
 
 Figures are from the Basys 3 reference manual and the 7-series datasheet
 (DS180).
 
-**UART divisor (NAN-63).** The formula is `round(CLK_FREQ_HZ / 16 / 115200)`
-(§8). The UART modules compute it themselves from the `CLK_FREQ_HZ` and
-`BAUD_RATE` parameters, so no number is hardcoded anywhere. Today's value
-is **54**, with everything on the 100 MHz oscillator, as in `fpga_top`'s
-echo test. When NAN-85 moves the CPU, and with it `mmio`, onto a slower
-clock, set `CLK_FREQ_HZ` to that clock:
+**UART bit period.** The formula is `round(CLK_FREQ_HZ / 115200)` clocks
+per bit (§8). The UART modules compute it from the `CLK_FREQ_HZ` and
+`BAUD_RATE` parameters, so no number is hardcoded. `mmio` runs on
+`clk_cpu`, so `fpga_top` passes 25 MHz:
 
-| `mmio` clock | Divisor | Actual baud | Error |
+| `mmio` clock | Clocks per bit | Actual baud | Error |
 |---|---|---|---|
-| 100 MHz | 54 | 115,741 | +0.47% |
-| 50 MHz (100 / 2) | 27 | 115,741 | +0.47% |
-| 33.33 MHz (100 / 3) | 18 | 115,741 | +0.47% |
-| 25 MHz (100 / 4) | 14 | 111,607 | −3.12% |
+| 100 MHz | 868 | 115,207 | +0.006% |
+| 50 MHz (100 / 2) | 434 | 115,207 | +0.006% |
+| 33.33 MHz (100 / 3) | 289 | 115,340 | +0.12% |
+| **25 MHz (100 / 4, used)** | **217** | **115,207** | **+0.006%** |
 
-The 25 MHz row is marginal: it is still inside what mid-bit sampling
-tolerates in theory, but `tb/mmio` only checks ±2.5%. If timing closure
-allows it, pick 33.33 MHz or faster for NAN-85.
+NAN-63 recorded the old 16× divisor (54 at 100 MHz), which gave −3.12% at
+25 MHz. NAN-60 dropped the 16× so the 25 MHz CPU clock prints reliably.
 
 ### NPU array sizing
 

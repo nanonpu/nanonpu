@@ -271,9 +271,15 @@ code. See `docs/prd.md` §13 for the full table.
 #### NAN-60 · FPGA bring-up: wire integrated core into fpga_top, run GCC C program over UART
 - **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-sys`, `gate-G2` · Blocked by: NAN-58, NAN-59, NAN-61, NAN-63, NAN-85 · Blocks: NAN-70, NAN-81 · PRD §5 FR-03, §4.1
 - Wire the integrated, architecturally-tested core into `fpga_top.sv`; run a GCC-compiled C program over UART. **This is P0's "done" condition (closes G2).**
+- **Result so far:** `fpga_top.sv` runs the core with:
+  - a 25 MHz CPU clock (100 MHz ÷ 4)
+  - a synchronized reset
+  - `hello.hex` baked into block RAM through the `elf2mem.sh` image
+
+  `tb/fpga_top` simulates exactly that design and reads `hello.c`'s 111-byte output off the TX pin at 115200 baud. The UART bit period became `round(CLK_FREQ_HZ / BAUD_RATE)`: the old 16× divisor was −3.12% at 25 MHz, the new one is +0.006%. `fpga/build.tcl` builds the bitstream and prints the block-RAM count and timing slack. **Waiting on:** the first real Vivado build and board run (no Vivado on the dev machine); steps in `interface_spec.md` §9.
 - **Acceptance:**
-  - [ ] Integrated core wired into `fpga_top.sv`
-  - [ ] A GCC-compiled C program, loaded via the memory-image flow, runs and prints over UART
+  - [x] Integrated core wired into `fpga_top.sv`
+  - [ ] A GCC-compiled C program, loaded via the memory-image flow, runs and prints over UART. ✅ in full-design simulation; ⏳ on the physical board
 
 #### NAN-61 · Software toolchain: linker.ld + startup.s + ELF to memory-image flow
 - **Owner:** Sharib · **P0** (Highest) · Size M · Labels: `area-tool` · Blocked by: none · Blocks: NAN-60 · PRD §5 FR-05, §8.2
