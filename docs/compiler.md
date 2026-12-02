@@ -66,6 +66,15 @@ an end-to-end compile-link-run through `pyref.py` on real MNIST images,
 same shape as the CPU-only check above); real-RTL re-validation is
 NAN-78/G4.
 
+**NAN-77 (FR-18)** formalizes that pairing: both end-to-end checks share
+one helper, `_validate_mode_against_pyref(mode, tmp_path)`, and
+`test_fr18_gate_both_modes_validated_against_pyref_before_fpga` runs it
+for both `MODE_CPU_ONLY` and `MODE_CPU_NPU` side by side — the literal FR-18
+acceptance check ("the compiler's generated assembly/binary is validated
+against pyref.py... before it is trusted on real FPGA hardware") as one
+named gate, rather than two separately-named tests that happen to cover
+both modes.
+
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
 (R/I/S/B/U/J, all ALU ops, loads/stores with sign/zero extension,
@@ -137,10 +146,13 @@ last validation (NAN-78, gate G4) needs real NPU silicon.
   lowering) and `MODE_CPU_ONLY`/`MODE_CPU_NPU` (the build flag, FR-17).
   `test_codegen.py` covers IR-validity (`opt`'s verifier, unmodified
   `llc -mtriple=riscv32` for both modes, skipped without LLVM on `PATH`),
-  full compile-link-run-through-pyref checks against `quantize.py`'s
-  reference on real test images for both the CPU-only and NPU-offload
-  paths (skipped without a RISC-V toolchain), and both modes' selection
-  behavior: `pytest compiler/codegen/`.
+  both modes' selection behavior, and — built on the shared
+  `_validate_mode_against_pyref()` helper (NAN-77, FR-18) — full
+  compile-link-run-through-pyref checks against `quantize.py`'s reference
+  on real test images for both the CPU-only and NPU-offload paths, plus
+  the explicit `test_fr18_gate_both_modes_validated_against_pyref_before_fpga`
+  gate that runs both side by side (all skipped without a RISC-V
+  toolchain): `pytest compiler/codegen/`.
 - `software/linker.ld` + `software/startup.s` — must match
   `interface_spec.md` §8's address map exactly; edit both in the same
   commit if the memory map ever changes.

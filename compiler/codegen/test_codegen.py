@@ -1,14 +1,21 @@
-"""Tests for codegen.py — see docs/jira.md NAN-74, docs/prd.md FR-15.
+"""Tests for codegen.py — see docs/jira.md NAN-74/75/76/77, docs/prd.md
+FR-15/16/17/18.
 
-Three layers:
+Four layers:
   - unit tests for the fixed-point multiplier helper
   - IR-validity tests (opt's verifier, then unmodified `llc -mtriple=riscv32`)
     against the real committed export, skipped if no LLVM tools are found
-  - a full end-to-end test: emit IR, lower it, link it with a tiny C driver
-    and software/startup.s via this project's own RISC-V toolchain
-    (NAN-61's flow), run the resulting image through pyref.py, and check
-    the predicted digit matches quantize.py's own reference -- skipped if
-    no RISC-V toolchain is found.
+  - MODE_CPU_ONLY/MODE_CPU_NPU selection behavior (NAN-75's fallback flag
+    and NAN-76's register-poke lowering)
+  - full end-to-end tests built on `_validate_mode_against_pyref`: emit
+    IR for a given mode, lower it, link it with a tiny C driver and
+    software/startup.s via this project's own RISC-V toolchain (NAN-61's
+    flow), run the resulting image through pyref.py, and check the
+    predicted digit matches quantize.py's own reference -- skipped if no
+    RISC-V toolchain is found. `test_fr18_gate_both_modes_validated_
+    against_pyref_before_fpga` (NAN-77) is the literal FR-18 acceptance
+    check: both the CPU-only and NPU-offload binaries pass this before
+    either is trusted on real FPGA hardware.
 """
 
 import pathlib
@@ -138,16 +145,25 @@ def _quantize_image(image_flat: np.ndarray, input_scale: float) -> np.ndarray:
     return np.clip(np.round(image_flat / input_scale), -127, 127).astype(np.int8)
 
 
-@pytest.mark.skipif(_LLC is None or _RISCV_GCC is None, reason="needs llc and a RISC-V toolchain")
-def test_compiled_binary_matches_quantized_reference(tmp_path):
+def _validate_mode_against_pyref(mode: str, tmp_path, sample_indices=(0, 1, 2, 3, 4)) -> None:
+    """The FR-18 gate (NAN-77): emit `mode`'s IR for the real demo model,
+    lower it with unmodified llc, link it with a tiny driver that pokes a
+    quantized test image into @g_input via this project's own toolchain
+    (NAN-61's flow), run the resulting image through pyref.py -- for
+    MODE_CPU_NPU this exercises NAN-66's NPU register simulator, not the
+    CPU loop -- and check the predicted digit against quantize.py's own
+    quantized reference. One shared path for both NAN-74's CPU-only build
+    and NAN-76's NPU-offload build, so "validated against pyref.py" means
+    the same thing for each (docs/prd.md FR-18: neither is trusted on
+    FPGA hardware before this passes)."""
     import quantize as q
     import pyref
     from train import get_mnist_datasets
 
     module = parse(REAL_EXPORT_DIR)
-    ir_path = tmp_path / "infer.ll"
-    ir_path.write_text(emit_llvm_ir(module))
-    asm_path = tmp_path / "infer.s"
+    ir_path = tmp_path / f"infer_{mode}.ll"
+    ir_path.write_text(emit_llvm_ir(module, mode=mode))
+    asm_path = tmp_path / f"infer_{mode}.s"
     subprocess.run([_LLC, "-mtriple=riscv32", str(ir_path), "-o", str(asm_path)], check=True)
 
     _, test_set = get_mnist_datasets()
@@ -161,20 +177,19 @@ def test_compiled_binary_matches_quantized_reference(tmp_path):
         capture_output=True, text=True, check=True,
     ).stdout.strip()
 
-    sample_indices = [0, 1, 2, 3, 4]
     for idx in sample_indices:
         img, label = test_set[idx]
         x = img.view(-1).numpy()
         x_q = _quantize_image(x, input_scale)
 
-        header_path = tmp_path / f"test_image_{idx}.h"
+        header_path = tmp_path / f"{mode}_test_image_{idx}.h"
         header_path.write_text(
             f"const signed char TEST_IMAGE_{idx}[784] = {{"
             + ",".join(str(int(v)) for v in x_q) + "};\n"
         )
-        driver_path = tmp_path / f"driver_{idx}.c"
+        driver_path = tmp_path / f"{mode}_driver_{idx}.c"
         driver_path.write_text(
-            f'#include "test_image_{idx}.h"\n'
+            f'#include "{mode}_test_image_{idx}.h"\n'
             "extern signed char g_input[784];\n"
             "extern int infer(void);\n"
             "volatile int predicted_digit;\n"
@@ -184,7 +199,7 @@ def test_compiled_binary_matches_quantized_reference(tmp_path):
             "    return 0;\n"
             "}\n"
         )
-        elf_path = tmp_path / f"infer_{idx}.elf"
+        elf_path = tmp_path / f"infer_{mode}_{idx}.elf"
         subprocess.run(
             [
                 _RISCV_GCC, "-march=rv32i", "-mabi=ilp32", "-nostdlib", "-nostartfiles",
@@ -205,9 +220,9 @@ def test_compiled_binary_matches_quantized_reference(tmp_path):
                 addr = int(line.split()[0], 16)
         assert addr is not None, "predicted_digit symbol not found in linked ELF"
 
-        bin_path = tmp_path / f"infer_{idx}.bin"
+        bin_path = tmp_path / f"infer_{mode}_{idx}.bin"
         subprocess.run(
-            [str(REPO_ROOT / "software" / "elf2mem.sh"), str(elf_path), str(tmp_path / f"infer_{idx}")],
+            [str(REPO_ROOT / "software" / "elf2mem.sh"), str(elf_path), str(tmp_path / f"infer_{mode}_{idx}")],
             check=True, capture_output=True, text=True,
         )
         image_bytes = bin_path.read_bytes()
@@ -229,8 +244,13 @@ def test_compiled_binary_matches_quantized_reference(tmp_path):
         reference_prediction = int(logits.argmax())
 
         assert compiled_prediction == reference_prediction, (
-            f"sample {idx}: compiled={compiled_prediction}, reference={reference_prediction}"
+            f"mode={mode} sample {idx}: compiled={compiled_prediction}, reference={reference_prediction}"
         )
+
+
+@pytest.mark.skipif(_LLC is None or _RISCV_GCC is None, reason="needs llc and a RISC-V toolchain")
+def test_compiled_binary_matches_quantized_reference(tmp_path):
+    _validate_mode_against_pyref(MODE_CPU_ONLY, tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -333,101 +353,22 @@ def test_cpu_npu_mode_on_real_export_lowers_via_llc(tmp_path):
 def test_npu_offload_binary_matches_quantized_reference(tmp_path):
     """Full NAN-76 validation against NAN-66's simulator (prd.md's locked
     decision: compiler/NPU-driver work validates against pyref's simulated
-    NPU register model before real RTL, docs/prd.md §3): emit IR in
-    mode=cpu_npu, lower it, link it, run it through pyref.py (which
-    executes the register-poke sequence against its NPU simulator, not the
-    CPU loop), and check the predicted digit matches quantize.py's own
-    reference -- the same end-to-end shape as
-    test_compiled_binary_matches_quantized_reference, but exercising the
-    NPU-offload codegen path instead of the CPU-only fallback."""
-    import quantize as q
-    import pyref
-    from train import get_mnist_datasets
+    NPU register model before real RTL, docs/prd.md §3): same end-to-end
+    shape as test_compiled_binary_matches_quantized_reference, but
+    exercising the NPU-offload codegen path (mode=cpu_npu), so pyref.py
+    runs the register-poke sequence against its NPU simulator instead of
+    the CPU loop."""
+    _validate_mode_against_pyref(MODE_CPU_NPU, tmp_path)
 
-    module = parse(REAL_EXPORT_DIR)
-    ir_path = tmp_path / "infer_npu.ll"
-    ir_path.write_text(emit_llvm_ir(module, mode=MODE_CPU_NPU))
-    asm_path = tmp_path / "infer_npu.s"
-    subprocess.run([_LLC, "-mtriple=riscv32", str(ir_path), "-o", str(asm_path)], check=True)
 
-    _, test_set = get_mnist_datasets()
-    input_scale = module.tensors["input"].scale
-    w1, b1 = module.tensors["fc1_weight_int8.bin"], module.tensors["fc1_bias_int32.bin"]
-    w2, b2 = module.tensors["fc2_weight_int8.bin"], module.tensors["fc2_bias_int32.bin"]
-    hidden_scale = module.tensors["hidden"].scale
-
-    libgcc = subprocess.run(
-        [_RISCV_GCC, "-print-libgcc-file-name", "-march=rv32i", "-mabi=ilp32"],
-        capture_output=True, text=True, check=True,
-    ).stdout.strip()
-
-    sample_indices = [0, 1, 2, 3, 4]
-    for idx in sample_indices:
-        img, label = test_set[idx]
-        x = img.view(-1).numpy()
-        x_q = _quantize_image(x, input_scale)
-
-        header_path = tmp_path / f"npu_test_image_{idx}.h"
-        header_path.write_text(
-            f"const signed char TEST_IMAGE_{idx}[784] = {{"
-            + ",".join(str(int(v)) for v in x_q) + "};\n"
-        )
-        driver_path = tmp_path / f"npu_driver_{idx}.c"
-        driver_path.write_text(
-            f'#include "npu_test_image_{idx}.h"\n'
-            "extern signed char g_input[784];\n"
-            "extern int infer(void);\n"
-            "volatile int predicted_digit;\n"
-            "int main(void) {\n"
-            f"    for (int i = 0; i < 784; i++) g_input[i] = TEST_IMAGE_{idx}[i];\n"
-            "    predicted_digit = infer();\n"
-            "    return 0;\n"
-            "}\n"
-        )
-        elf_path = tmp_path / f"infer_npu_{idx}.elf"
-        subprocess.run(
-            [
-                _RISCV_GCC, "-march=rv32i", "-mabi=ilp32", "-nostdlib", "-nostartfiles",
-                "-ffreestanding", "-O2",
-                "-Wl,-T," + str(REPO_ROOT / "software" / "linker.ld"),
-                str(REPO_ROOT / "software" / "startup.s"), str(asm_path), str(driver_path), libgcc,
-                "-o", str(elf_path),
-            ],
-            check=True, capture_output=True, text=True,
-        )
-
-        nm_out = subprocess.run(
-            [_RISCV_GCC.replace("gcc", "nm"), str(elf_path)], capture_output=True, text=True, check=True
-        ).stdout
-        addr = None
-        for line in nm_out.splitlines():
-            if line.endswith("predicted_digit"):
-                addr = int(line.split()[0], 16)
-        assert addr is not None, "predicted_digit symbol not found in linked ELF"
-
-        bin_path = tmp_path / f"infer_npu_{idx}.bin"
-        subprocess.run(
-            [str(REPO_ROOT / "software" / "elf2mem.sh"), str(elf_path), str(tmp_path / f"infer_npu_{idx}")],
-            check=True, capture_output=True, text=True,
-        )
-        image_bytes = bin_path.read_bytes()
-
-        state = pyref.CpuState()
-        state.memory[: len(image_bytes)] = image_bytes
-        for _ in range(2_000_000):
-            pc_before = state.pc
-            pyref.step(state)
-            if state.pc == pc_before:
-                break
-        compiled_prediction = int.from_bytes(
-            state.memory[addr : addr + 4], "little", signed=True
-        )
-
-        logits = q.quantized_forward(
-            x[None, :], w1.data, b1.data, b1.scale, w2.data, b2.data, b2.scale, input_scale, hidden_scale
-        )
-        reference_prediction = int(logits.argmax())
-
-        assert compiled_prediction == reference_prediction, (
-            f"sample {idx}: compiled={compiled_prediction}, reference={reference_prediction}"
-        )
+@pytest.mark.skipif(_LLC is None or _RISCV_GCC is None, reason="needs llc and a RISC-V toolchain")
+@pytest.mark.parametrize("mode", [MODE_CPU_ONLY, MODE_CPU_NPU])
+def test_fr18_gate_both_modes_validated_against_pyref_before_fpga(mode, tmp_path):
+    """NAN-77, docs/prd.md FR-18, literally: "the compiler's generated
+    assembly/binary is validated against pyref.py before it is trusted on
+    real FPGA hardware" -- for *both* modes. This is the same check as the
+    two tests above, run explicitly side by side (rather than relying on
+    two separately-named tests happening to cover both modes) so there is
+    one gate a CI run or a human can point at and say "both binaries
+    passed, hardware bring-up may proceed"."""
+    _validate_mode_against_pyref(mode, tmp_path)

@@ -406,10 +406,11 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Validated against NAN-66's simulator before trusting it on hardware (end-to-end compile-link-run through `pyref.py` on real MNIST images, matching `quantize.py`'s reference)
 
 #### NAN-77 · Validate compiler output against pyref.py end to end
-- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-75, NAN-76 · Blocks: NAN-78 · PRD §5 FR-18
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-compiler` · Blocked by: NAN-75, NAN-76 · Blocks: NAN-78 · **Status: Done** · PRD §5 FR-18
+- `compiler/codegen/test_codegen.py`'s `_validate_mode_against_pyref()` is the one shared compile-link-run-through-`pyref.py` path both modes use; `test_fr18_gate_both_modes_validated_against_pyref_before_fpga` runs it for `MODE_CPU_ONLY` and `MODE_CPU_NPU` side by side as the literal FR-18 gate.
 - **Acceptance:**
-  - [ ] Both the CPU-only and NPU-offload binaries validated against `pyref.py`
-  - [ ] No binary trusted on FPGA hardware before this passes
+  - [x] Both the CPU-only and NPU-offload binaries validated against `pyref.py`
+  - [x] No binary trusted on FPGA hardware before this passes (NAN-78/G4 is still ahead of it)
 
 #### NAN-78 · Final validation: compiler's NPU-offload binary vs. real NPU RTL on FPGA
 - **Owner:** Shorya (secondary) · **P2** (Medium) · Size M · Labels: `area-compiler`, `area-npu`, `gate-G4` · Blocked by: NAN-77, NAN-70 · Blocks: NAN-79 · PRD §5 FR-19
