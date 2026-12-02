@@ -162,15 +162,16 @@ the branch unit's `is_jal`/`is_jalr`. `rtl/core.sv` derives all three from
 | jump_target   | in  | 32    | from branch unit                        |
 | pc            | out | 32    | current PC                              |
 | pc_plus4      | out | 32    | PC + 4                                  |
+| pc_next       | out | 32    | next PC, to `data_mem.instr_addr` (§7)  |
 
 Synchronous register. Priority: `jump_taken` > `branch_taken` > `pc + 4`.
 Reset address is `nanonpu_pkg::RESET_PC` (default `0x0000_0000`).
 
-**Planned port (NAN-85, not yet in RTL):** `pc_next` (out, 32). This is the
-combinational output of the priority mux above, i.e. the value `pc` takes
-on the next rising edge, and it is held at `RESET_PC` while `rst_n` is low.
-It drives `data_mem`'s fetch port, which needs to see the next PC one edge
-early (§7).
+`pc_next` (NAN-85) is the combinational output of that priority mux: the
+value `pc` takes on the next rising edge. It is held at `RESET_PC` while
+`rst_n` is low, so the block-RAM fetch port latches the reset instruction on
+every edge of reset. It drives `data_mem`'s fetch port, which needs the next
+PC one edge early (§7).
 
 ## 6. Branch unit
 
@@ -207,7 +208,7 @@ instruction's own memory operand, if any) — model it as a dual-port array
 | Port        | Dir | Width | Description                                        |
 |-------------|-----|-------|---------------------------------------------------------|
 | clk         | in  | 1     | clock                                                     |
-| instr_addr  | in  | 32    | fetch address, from `pc_fetch.pc` (§5)                    |
+| instr_addr  | in  | 32    | fetch address, from `pc_fetch.pc_next` (§5)               |
 | instr_data  | out | 32    | fetched instruction word, to decoder (§3)                 |
 | addr        | in  | 32    | byte address, load/store                                  |
 | write_data  | in  | 32    | store data                                                |
@@ -216,13 +217,28 @@ instruction's own memory operand, if any) — model it as a dual-port array
 | funct3      | in  | 3     | size + sign: `F3_BYTE/F3_HALF/F3_WORD/F3_BYTE_U/F3_HALF_U`|
 | read_data   | out | 32    | loaded data, sign/zero-extended                           |
 
-**Timing: both reads combinational, write synchronous.** `instr_data` and
-`read_data` reflect their address inputs with zero added latency (same
-cycle) — required here since this is single-cycle/non-pipelined: there's no
-separate memory stage to absorb a read latency. `mem_write` commits on the
-rising edge of `clk`. Byte enables derived from `addr[1:0]` + `funct3`; no
-read-modify-write across unrelated bytes. Instruction fetch is always a
-full aligned word — no byte enables on that port.
+**Timing: synchronous-read dual-port block RAM (memory Plan B, NAN-85).**
+On the Basys 3 (§9), 64 KiB can't fit in distributed/LUT RAM (~50 KiB on
+the whole chip), so main memory is block RAM, and block-RAM reads are
+clocked. The two ports use opposite clock edges, so a single-cycle core
+still finishes one instruction per clock:
+
+| Port | Clock edge | Effect |
+|---|---|---|
+| fetch (`instr_addr` ← `pc_fetch.pc_next`, §5) | rising | Latches the word at the next PC at the moment `pc` updates, so `instr_data` holds the word at `pc` for the whole cycle |
+| data read/write (`addr`, `write_data`) | falling (mid-cycle) | First half: decode, register read, ALU computes `addr`. Falling edge: the BRAM reads that word and commits any store. Second half: `read_data` is valid for the regfile write on the next rising edge |
+
+- **Stores:** byte enables come from `addr[1:0]` + `funct3`, so there's no
+  read-modify-write across unrelated bytes.
+- **Loads:** sign/zero extension is combinational after the registered
+  word, using `addr[1:0]` and `funct3`, which hold all cycle.
+- **Read-first:** a store's own read returns the old word, which nothing
+  uses.
+- **Fetch** is always a full aligned word, with no byte enables.
+- A store is visible to the fetch on the next rising edge and to a load in
+  the next cycle.
+- The RTL follows Vivado's byte-write true-dual-port RAM template so it
+  infers RAMB36, not LUT RAM.
 
 **Initial contents:** parameter `INIT_FILE` (default `""`). Memory starts at
 all zeros; if `INIT_FILE` is set, `$readmemh` loads it on top. The file is
@@ -230,22 +246,11 @@ the `.hex` from `software/elf2mem.sh`, one 32-bit word per line with
 word-index `@` addresses. The same mechanism initializes BRAM in the
 bitstream (NAN-60).
 
-**Board consequence: memory Plan B is required (NAN-85).** On the Basys 3
-(§9), 64 KiB can't fit in distributed/LUT RAM (~50 KiB on the whole chip),
-so main memory must be block RAM, and block RAM is synchronous-read. The
-combinational timing above is what `rtl/data_mem.sv` implements today, but
-it can't be built on this board. NAN-85 switches it to this timing, which
-keeps the port list (apart from the fetch address source):
-
-| Port | Clock edge | Effect |
-|---|---|---|
-| fetch (`instr_addr` ← `pc_fetch.pc_next`, §5) | rising | BRAM latches the next PC at the moment `pc` updates, so `instr_data` holds the word at `pc` for the whole cycle |
-| data read/write (`addr`, `write_data`) | falling (mid-cycle) | First half: decode, register read, ALU computes `addr`. Falling edge: BRAM latches it (and commits any store). Second half: `read_data` is valid for the regfile write on the next rising edge |
-
-The cost is that each half-cycle must fit real logic, so the CPU clock is
-about 25 MHz, derived from the board's 100 MHz (§9). The final value is set
-by timing closure (PRD NFR-02). The measured speedup is a cycle count, so
-the slower clock doesn't affect the demo.
+**Clock cost.** Each half-cycle must fit real logic, so the CPU clock is
+slower than the board's 100 MHz: about 25 MHz, generated in `fpga_top`
+(NAN-60). The final value is set by timing closure (PRD NFR-02). The
+measured speedup is a cycle count, so the slower clock doesn't affect the
+demo.
 
 ## 8. Memory-mapped I/O
 
@@ -471,11 +476,12 @@ Parameters:
   offsets.
 - `CLK_FREQ_HZ` / `BAUD_RATE` (passed to `mmio`)
 
-Single-cycle, one instruction per clock. `pc` addresses `data_mem`'s fetch
-port, and `decoder` → `control` → `regfile` / `alu` / `branch_unit` work
-out the rest combinationally. The rising edge commits the register write,
-any store, and the new `pc`. The wiring the module contracts above don't
-already fix:
+Single-cycle, one instruction per clock. On the rising edge, `pc` updates
+and the fetch port latches the instruction at `pc_next`. In the first half,
+`decoder` → `control` → `regfile` / `alu` / `branch_unit` work out the
+instruction and the load/store address. On the falling edge, the data port
+reads or writes. On the next rising edge, the register write commits. The
+wiring the module contracts above don't already fix:
 
 | Signal | Value |
 |---|---|

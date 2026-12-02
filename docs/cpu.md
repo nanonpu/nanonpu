@@ -20,8 +20,10 @@ It also passes the **official RISC-V RV32I architectural test suite**, 38/38
 must match the suite's official reference, and its register-write trace must
 match `pyref.py`.
 
+Main memory uses block-RAM (synchronous-read) timing (NAN-85), which is what
+the Basys 3 can actually build. Everything above runs on that timing.
+
 Not done yet:
-- block-RAM memory timing (NAN-85)
 - running the core on the board (NAN-60). `fpga_top.sv` is still the
   standalone blink/UART-echo test.
 
@@ -31,11 +33,19 @@ Not done yet:
   same-cycle write-then-read forwarding on purpose — decode always reads
   the state left by the *previous* instruction's writeback. Don't add a
   bypass mux; there's no hazard to fix in a single-cycle core.
-- **One dual-port memory services both fetch and data.** `data_mem.sv`
-  gives the PC its own read port and the load/store path its own
-  read/write port. Today both reads are combinational and writes are
-  synchronous. That can't be built on our board, so it is changing; see
-  Gotchas.
+- **One dual-port block RAM services both fetch and data, on opposite
+  clock edges.** `data_mem.sv` gives the PC its own read port and the
+  load/store path its own read/write port. Block-RAM reads are clocked, so
+  a single-cycle core splits each clock:
+  - **rising edge:** the fetch port latches `pc_fetch.pc_next`, so
+    `instr_data` is the word at `pc` all cycle
+  - **first half:** the ALU computes the address
+  - **falling edge:** the data port reads or writes
+  - **second half:** the load value settles before the regfile write
+
+  This keeps one instruction per clock with no stall logic. The cost is that
+  each *half* cycle must fit real logic, hence a ~25 MHz CPU clock. The RTL
+  follows Vivado's byte-write TDP template so it maps to RAMB36.
 - **Target board: Digilent Basys 3 (Artix-7 XC7A35T), Vivado.** It has 100 MHz
   oscillator, 16 LEDs, and USB-UART on the programming cable. Resource
   check is in `interface_spec.md` §9.
@@ -113,15 +123,20 @@ Not done yet:
 
 ## Gotchas
 
-- **BRAM sync-read: confirmed, fix planned (NAN-85).** 64 KiB doesn't fit
-  in the Basys 3's ~50 KiB of LUT RAM, so main memory must be block RAM,
-  which is synchronous-read. The fix is memory Plan B (`interface_spec.md`
-  §7). Fetch latches `pc_fetch.pc_next` on the rising edge, so `instr_data`
-  is valid all cycle. The data port latches `addr` on the falling edge, so
-  `read_data` is valid in the second half before the regfile write. The CPU
-  clock drops to ~25 MHz so each half-cycle fits the logic. The port list
-  is unchanged, apart from the new `pc_next`. Until NAN-85 lands, the RTL
-  still has the old combinational model.
+- **Sample the core in the second half of the cycle.** With block RAM, a
+  load's value appears just *after* the falling edge. `tb/core/harness.py`
+  waits for the falling edge plus 1 ns before reading `wb_data`; sampling
+  exactly on the edge sees the previous load's data. Cycle counts didn't
+  change with NAN-85 (still one instruction per clock): 586 for the
+  self-test and 27,281 for `hello`.
+- **`pc_next` must equal `RESET_PC` during reset.** The fetch port latches
+  `pc_next` on every rising edge, including those in reset. That's how the
+  first instruction is already in `instr_data` the moment reset releases.
+  Keep at least one clock edge inside reset (every testbench does).
+- **"Infers block RAM in Vivado" hasn't been checked on a real build yet.**
+  There's no Vivado or Yosys in this WSL setup. The first Vivado synthesis
+  (NAN-60) must confirm the utilization report shows 16 × RAMB36 for
+  `data_mem` and no LUT RAM.
 - **MMIO is decoded in `mmio.sv`, not in the core.** `mmio.hit` is the one
   place that knows which addresses are I/O. `core.sv` muxes `read_data` on
   it and blocks the `data_mem` write when it's set. The register map (§8) is

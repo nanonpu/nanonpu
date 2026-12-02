@@ -17,7 +17,7 @@ import random
 import cocotb
 from cocotb.clock import Clock
 from cocotb.handle import Immediate
-from cocotb.triggers import RisingEdge
+from cocotb.triggers import RisingEdge, Timer
 
 MASK32 = (1 << 32) - 1
 
@@ -155,3 +155,70 @@ async def test_random_sequence_against_model(dut):
         assert dut.pc.value.integer == model_pc, (
             f"{choice}: got {dut.pc.value.integer:#x}, expected {model_pc:#x}"
         )
+
+
+# ---------------------------------------------------------------------------
+# pc_next (NAN-85): the combinational next-PC that drives the BRAM fetch port
+# ---------------------------------------------------------------------------
+
+async def settle():
+    await Timer(1, unit="ns")
+
+
+@cocotb.test()
+async def test_pc_next_is_reset_pc_during_reset(dut):
+    """While rst_n is low, pc_next = RESET_PC even with a jump asserted, so the
+    BRAM latches the reset instruction on every edge of reset."""
+    cocotb.start_soon(Clock(dut.clk, 10, unit="ns").start())
+    dut.rst_n.value = Immediate(0)
+    dut.branch_taken.value = Immediate(1)
+    dut.branch_target.value = Immediate(0x4000)
+    dut.jump_taken.value = Immediate(1)
+    dut.jump_target.value = Immediate(0x8000)
+    for _ in range(3):
+        await RisingEdge(dut.clk)
+        await settle()
+        assert int(dut.pc_next.value) == 0, f"pc_next {int(dut.pc_next.value):#x} in reset"
+
+
+@cocotb.test()
+async def test_pc_next_mux_priority(dut):
+    """pc_next is combinational: pc+4, branch_target, jump_target, jump wins."""
+    await reset(dut)
+    await RisingEdge(dut.clk)                       # pc = 4
+    await settle()
+    pc = int(dut.pc.value)
+    assert int(dut.pc_next.value) == pc + 4
+
+    dut.branch_taken.value = Immediate(1)
+    dut.branch_target.value = Immediate(0x1230)
+    await settle()
+    assert int(dut.pc_next.value) == 0x1230
+
+    dut.jump_taken.value = Immediate(1)
+    dut.jump_target.value = Immediate(0x4560)
+    await settle()
+    assert int(dut.pc_next.value) == 0x4560, "jump must win over branch"
+
+    dut.branch_taken.value = Immediate(0)
+    dut.jump_taken.value = Immediate(0)
+    await settle()
+    assert int(dut.pc_next.value) == pc + 4
+
+
+@cocotb.test()
+async def test_pc_next_is_the_value_pc_takes(dut):
+    """Randomized: whatever pc_next shows before an edge is exactly pc after it."""
+    await reset(dut)
+    rng = random.Random(0xBEE5)
+    for _ in range(150):
+        dut.branch_taken.value = Immediate(rng.randint(0, 1))
+        dut.branch_target.value = Immediate(rng.randint(0, MASK32))
+        dut.jump_taken.value = Immediate(rng.randint(0, 1))
+        dut.jump_target.value = Immediate(rng.randint(0, MASK32))
+        await settle()
+        predicted = int(dut.pc_next.value)
+        await RisingEdge(dut.clk)
+        await settle()
+        assert int(dut.pc.value) == predicted, (
+            f"pc {int(dut.pc.value):#x} != pc_next before the edge {predicted:#x}")
