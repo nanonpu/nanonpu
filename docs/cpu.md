@@ -133,6 +133,11 @@ Not done yet:
   testbench hit exactly this in its loopback test. The UART's bit period
   is 16 × the §8 divisor (864 clocks at 100 MHz/115200), shared by
   `uart_tx.sv` and `uart_rx.sv`.
+- **The UART divisor follows `CLK_FREQ_HZ`, so keep that parameter honest.**
+  `mmio` runs on the CPU clock. When NAN-85 slows that clock, pass the real
+  frequency, or the baud rate is silently wrong. A clock at 100/2 or 100/3
+  MHz keeps the error at +0.47%. 25 MHz gives −3.12%, which is marginal
+  (table in `interface_spec.md` §9).
 - **Sims run in WSL, with Icarus.** Windows has no `make`/`iverilog`. The
   WSL Ubuntu has both, plus cocotb in `~/.cache/rvcourse-venv`. Its
   Verilator (5.020) is too old for cocotb 2 (needs ≥ 5.036), so use

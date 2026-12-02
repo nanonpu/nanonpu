@@ -229,7 +229,7 @@ Canonical and binding: `docs/interface_spec.md` §8. Summary for reference only 
 | Main memory (shared: CPU fetch/data + NPU operands/result) | `MAIN_MEM_BASE` = `0x0000_0000` | 64 KiB |
 | UART | `MMIO_UART_BASE` = `0x1000_0000` | 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000` | 8 B |
-| NPU control registers (NAN-64 proposal) | `MMIO_NPU_BASE` = `0x1000_2000` | 32 B |
+| NPU control registers (NAN-64) | `MMIO_NPU_BASE` = `0x1000_2000` | 32 B |
 
 ### 8.2 Binary / toolchain flow
 

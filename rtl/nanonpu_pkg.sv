@@ -9,7 +9,8 @@
 // See docs/interface_spec.md for the human-readable version of this
 // contract (port tables, timing, test plans per module).
 //
-// Status: DRAFT — finalize during week 1 day 1-2, alongside docs/interface_spec.md.
+// Status: locked (NAN-63), together with docs/interface_spec.md. Any change
+// edits both files in the same PR.
 
 package nanonpu_pkg;
 
@@ -85,6 +86,8 @@ package nanonpu_pkg;
     localparam logic [31:0] MMIO_UART_SIZE       = 32'h0000_0010;
     localparam logic [31:0] MMIO_CYCLE_CNT_BASE  = 32'h1000_1000;
     localparam logic [31:0] MMIO_CYCLE_CNT_SIZE  = 32'h0000_0008;
+    localparam logic [31:0] MMIO_NPU_BASE        = 32'h1000_2000; // NAN-64 register block
+    localparam logic [31:0] MMIO_NPU_SIZE        = 32'h0000_0020; // 8 word registers
 
     localparam logic [31:0] RESET_PC             = 32'h0000_0000;
 
