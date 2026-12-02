@@ -29,11 +29,22 @@ subtly wrong (a phi's incoming block not actually dominating that edge).
 between MODE_CPU_ONLY (every matmul gets the CPU loop above, regardless
 of what the IR's own `offload` annotation says -- the fallback build used
 for the CPU-only-vs-CPU+NPU speedup comparison, prd.md §4.3 step 5) and
-MODE_CPU_NPU (honor each op's `offload`; NPU-marked matmuls are meant for
-NAN-76's register-poke lowering, which isn't implemented yet -- that mode
-raises a clear CodegenError pointing at NAN-76 rather than silently
-falling back to the CPU loop, same "fail loud, don't guess" rule the rest
-of this frontend/codegen pair already follows).
+MODE_CPU_NPU (honor each op's `offload`; NPU-marked matmuls get NAN-76's
+register-poke lowering below, CPU-marked matmuls still get the loop above).
+
+NAN-76's NPU-offload lowering writes the exact same memory-mapped register
+sequence as the hand-written driver (software/programs/npu_driver.S,
+NAN-68) and pyref.py's simulator (NAN-66): operand/result addresses and
+dimensions, then START, then poll STATUS for DONE or ERROR. `x` (a 1-D
+int8[K] vector) is treated as a 1xK matrix, so the NPU's int32[N] result
+lands in the exact same accumulator buffer the CPU loop would have
+produced, and every op downstream (bias_add/relu/requantize/argmax) is
+unaffected by which lowering ran. All NPU-register loads/stores are
+`volatile`, since they're synchronized with real hardware (or pyref's
+simulated registers) rather than just this function's own locals --
+without that, nothing stops `llc` from treating the poll loop's load as
+loop-invariant and hoisting it out, which would make the loop never see
+DONE and hang.
 """
 
 import pathlib
@@ -43,6 +54,21 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "frontend"))
 from ir import ARGMAX, BIAS_ADD, CPU, MATMUL, RELU, IRModule, OpIR, TensorIR  # noqa: E402
 
 FIXED_POINT_SHIFT_BITS = 16
+
+# NPU register block (docs/interface_spec.md "NPU registers", NAN-64) --
+# kept in sync with software/model/pyref.py's MMIO_NPU_BASE/offsets and
+# software/programs/npu_driver.S's .equ constants.
+MMIO_NPU_BASE = 0x1000_2000
+NPU_CTRL = MMIO_NPU_BASE + 0x00
+NPU_STATUS = MMIO_NPU_BASE + 0x04
+NPU_SRC_A_ADDR = MMIO_NPU_BASE + 0x08
+NPU_SRC_B_ADDR = MMIO_NPU_BASE + 0x0C
+NPU_DST_ADDR = MMIO_NPU_BASE + 0x10
+NPU_DIM_M = MMIO_NPU_BASE + 0x14
+NPU_DIM_K = MMIO_NPU_BASE + 0x18
+NPU_DIM_N = MMIO_NPU_BASE + 0x1C
+NPU_STATUS_DONE = 0b001
+NPU_STATUS_ERROR = 0b100
 
 # docs/jira.md NAN-75, docs/prd.md FR-17: a flag selecting whether every
 # NPU-offloadable op gets a CPU-only lowering, or honors the IR's own
@@ -136,6 +162,46 @@ def _emit_matmul_cpu(pred: str, op: OpIR, k: int, n: int) -> tuple[str, str]:
 {p}_outer_end:
 """
     return ir, f"{p}_outer_end"
+
+
+def _emit_matmul_npu(pred: str, op: OpIR, k: int, n: int) -> tuple[str, str]:
+    """The MODE_CPU_NPU / NAN-76 lowering for a matmul op annotated
+    `offload="npu"`: configure the NPU's memory-mapped registers, start it,
+    and poll until it reports DONE or ERROR. x: i8[k] (op.inputs[0]) is
+    M=1, K=k; W: i8[k*n] (op.weight) is K=k, N=n, row-major -- the same
+    layout `_emit_matmul_cpu` already assumes, so no reshaping is needed.
+    The NPU writes its i32[n] result directly into op.output's buffer,
+    the same accumulator buffer the CPU lowering would have produced."""
+    x_ptr = _global_name(op.inputs[0])
+    w_ptr = _global_name(op.weight)
+    y_ptr = _global_name(op.output)
+    p = op.name
+
+    def _store_reg(addr: int, value_ir: str) -> str:
+        return f"  store volatile i32 {value_ir}, ptr inttoptr (i32 {addr} to ptr)\n"
+
+    ir = (
+        f"\n"
+        f"  %{p}_a_addr = ptrtoint ptr {x_ptr} to i32\n"
+        f"  %{p}_b_addr = ptrtoint ptr {w_ptr} to i32\n"
+        f"  %{p}_c_addr = ptrtoint ptr {y_ptr} to i32\n"
+        + _store_reg(NPU_SRC_A_ADDR, f"%{p}_a_addr")
+        + _store_reg(NPU_SRC_B_ADDR, f"%{p}_b_addr")
+        + _store_reg(NPU_DST_ADDR, f"%{p}_c_addr")
+        + _store_reg(NPU_DIM_M, "1")
+        + _store_reg(NPU_DIM_K, str(k))
+        + _store_reg(NPU_DIM_N, str(n))
+        + _store_reg(NPU_CTRL, "1")
+        + f"""  br label %{p}_poll
+{p}_poll:
+  %{p}_status = load volatile i32, ptr inttoptr (i32 {NPU_STATUS} to ptr)
+  %{p}_bits = and i32 %{p}_status, {NPU_STATUS_DONE | NPU_STATUS_ERROR}
+  %{p}_finished = icmp ne i32 %{p}_bits, 0
+  br i1 %{p}_finished, label %{p}_end, label %{p}_poll
+{p}_end:
+"""
+    )
+    return ir, f"{p}_end"
 
 
 def _emit_elementwise_i32(
@@ -248,8 +314,8 @@ def emit_llvm_ir(module: IRModule, function_name: str = "infer", mode: str = MOD
     gets the CPU loop lowering, regardless of its IR `offload` annotation
     -- the fallback build for the CPU-only-vs-CPU+NPU speedup comparison,
     prd.md §4.3 step 5) and MODE_CPU_NPU (honor each op's own `offload`:
-    "cpu" ops still get the CPU loop, "npu" ops are meant for NAN-76's
-    register-poke lowering, not yet implemented -- see CodegenError below).
+    "cpu" ops get the CPU loop, "npu" ops get NAN-76's register-poke
+    lowering, `_emit_matmul_npu`).
     """
     if mode not in KNOWN_MODES:
         raise CodegenError(f"emit_llvm_ir: unrecognized mode {mode!r}, expected one of {KNOWN_MODES}")
@@ -279,11 +345,7 @@ def emit_llvm_ir(module: IRModule, function_name: str = "infer", mode: str = MOD
             if mode == MODE_CPU_ONLY or op.offload == CPU:
                 ir, pred = _emit_matmul_cpu(pred, op, k, n)
             else:
-                raise CodegenError(
-                    f"matmul {op.name!r}: NPU-offload codegen (mode={MODE_CPU_NPU!r}, "
-                    f"offload={op.offload!r}) isn't implemented yet -- see NAN-76. "
-                    f"Use mode={MODE_CPU_ONLY!r} until then."
-                )
+                ir, pred = _emit_matmul_npu(pred, op, k, n)
             body_blocks.append(ir)
 
         elif op.kind == BIAS_ADD:

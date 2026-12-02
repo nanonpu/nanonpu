@@ -45,9 +45,26 @@ quantized reference on real MNIST test images.
 (default — every matmul gets the CPU loop above, regardless of its IR
 `offload` annotation: the fallback build for the CPU-only-vs-CPU+NPU
 speedup comparison, `prd.md` §4.3 step 5) or `MODE_CPU_NPU` (honors each
-op's own `offload`; NPU-marked matmuls raise a clear "see NAN-76"
-`CodegenError` rather than silently falling back, since that lowering
-isn't implemented yet). NPU-offload codegen itself (NAN-76) is next.
+op's own `offload`; NPU-marked matmuls get NAN-76's register-poke
+lowering below, CPU-marked matmuls still get the CPU loop).
+
+NAN-76's NPU-offload codegen (`_emit_matmul_npu`, FR-16) writes the exact
+register sequence `interface_spec.md`'s NPU-registers table defines — the
+same one the hand-written driver (`software/programs/npu_driver.S`,
+NAN-68) and `pyref.py`'s simulator (NAN-66) already use: `ptrtoint` the
+operand/result globals to get their link-time addresses, store those plus
+`M=1`/`K`/`N` into the config registers, write `NPU_CTRL`'s START bit,
+then poll `NPU_STATUS` for DONE or ERROR. The result lands in the exact
+same `i32[n]` accumulator buffer the CPU loop would have produced, so
+every downstream op (bias_add/relu/requantize/argmax) is unaffected by
+which lowering ran. Every NPU-register load/store is `volatile` — without
+that, nothing stops `llc` from hoisting the poll loop's load as
+loop-invariant, which would make the loop never observe DONE and hang.
+Validated against NAN-66's simulator first (`pytest
+compiler/codegen/::test_npu_offload_binary_matches_quantized_reference`,
+an end-to-end compile-link-run through `pyref.py` on real MNIST images,
+same shape as the CPU-only check above); real-RTL re-validation is
+NAN-78/G4.
 
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
@@ -83,10 +100,10 @@ program; the real hand-written test programs land in
 `software/programs/` as NAN-60/NAN-68 reach them.
 
 Per `prd.md` §7.2, most of this area doesn't wait on hardware:
-quantization (NAN-71/72) and the frontend/LLVM-IR path (NAN-73/74/75) can
-start the moment PyTorch + LLVM are installed locally. Only the
-NPU-offload half of codegen (NAN-76) needs the register contract (NAN-64)
-first, and only the very last validation (NAN-78) needs real NPU silicon.
+quantization (NAN-71/72), the frontend/LLVM-IR path (NAN-73/74/75), and
+now the NPU-offload codegen (NAN-76) all validate against `pyref.py`'s
+simulated NPU register model (NAN-66) rather than real RTL — only the very
+last validation (NAN-78, gate G4) needs real NPU silicon.
 
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
@@ -115,14 +132,15 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   NAN-73). `test_frontend.py` covers the real committed export plus a
   synthetic one for every rejection path: `pytest compiler/frontend/`.
 - `compiler/codegen/` — `codegen.py` (`emit_llvm_ir(module, mode=...) -> str`,
-  NAN-74/75): LLVM IR emission, `compute_fixed_point_multiplier()` for
-  integer-only requantization, and `MODE_CPU_ONLY`/`MODE_CPU_NPU` (the
-  build flag, FR-17). `test_codegen.py` covers IR-validity (`opt`'s
-  verifier, unmodified `llc -mtriple=riscv32`, skipped without LLVM on
-  `PATH`), a full compile-link-run-through-pyref check against
-  `quantize.py`'s reference on real test images (skipped without a
-  RISC-V toolchain), and both modes' selection behavior: `pytest
-  compiler/codegen/`. NPU-offload codegen (NAN-76) is next.
+  NAN-74/75/76): LLVM IR emission, `compute_fixed_point_multiplier()` for
+  integer-only requantization, `_emit_matmul_npu()` (NAN-76's register-poke
+  lowering) and `MODE_CPU_ONLY`/`MODE_CPU_NPU` (the build flag, FR-17).
+  `test_codegen.py` covers IR-validity (`opt`'s verifier, unmodified
+  `llc -mtriple=riscv32` for both modes, skipped without LLVM on `PATH`),
+  full compile-link-run-through-pyref checks against `quantize.py`'s
+  reference on real test images for both the CPU-only and NPU-offload
+  paths (skipped without a RISC-V toolchain), and both modes' selection
+  behavior: `pytest compiler/codegen/`.
 - `software/linker.ld` + `software/startup.s` — must match
   `interface_spec.md` §8's address map exactly; edit both in the same
   commit if the memory map ever changes.
@@ -190,6 +208,16 @@ first, and only the very last validation (NAN-78) needs real NPU silicon.
   own `br label %its_first_block` — that line becomes the previous
   block's terminator by simple string concatenation, so the caller never
   has to special-case "is this the first op" or guess a block name.
+- **An MMIO poll loop needs `volatile` loads/stores, or `llc` can hoist the
+  load and hang the loop.** `_emit_matmul_npu`'s poll reads `NPU_STATUS`
+  every iteration with nothing else in the loop body writing to that
+  address, which is exactly the shape of a loop-invariant load a backend
+  is entitled to hoist out of the loop if it can prove nothing aliases it
+  — `llc` doesn't need middle-end `opt` passes to do this, its own
+  codegen pipeline can. Marking every NPU-register load/store `volatile`
+  in the emitted IR is what tells it the memory is externally mutated
+  (by real hardware, or by `pyref.py`'s simulated registers) and must not
+  be folded, reordered past, or eliminated.
 - **Bare `rv32i` (no M extension) doesn't mean `mul`/`i64` arithmetic is
   off the table — it means they become libcalls.** `llc -mtriple=riscv32`
   lowers an `i32 mul` to a tail call to `__mulsi3` and an `i64 mul` to
