@@ -18,6 +18,11 @@ results.xml
 # Built test-program images (software/programs/Makefile)
 software/programs/build/
 
+# Official RISC-V arch-test suite (fetched by tb/arch_test/fetch_suite.sh) and its outputs
+tb/arch_test/riscv-arch-test/
+tb/arch_test/build/
+tb/arch_test/results/
+
 # FPGA vendor tool artifacts
 *.bit
 *.jou

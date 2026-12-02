@@ -11,6 +11,7 @@ import nanonpu_pkg::*;
 
 module core #(
     parameter        MEM_INIT_FILE = "",          // $readmemh image from software/elf2mem.sh
+    parameter int    MEM_DEPTH_WORDS = 16384,     // 64 KiB on the board; tb/arch_test raises it
     parameter int    CLK_FREQ_HZ   = 100_000_000,
     parameter int    BAUD_RATE     = 115_200
 ) (
@@ -129,7 +130,7 @@ module core #(
     // Main memory gets every load/store that isn't MMIO. The address is the
     // ALU result (rs1 + imm); store data is rs2, and data_mem picks the byte
     // lanes from addr[1:0] + funct3.
-    data_mem #(.INIT_FILE(MEM_INIT_FILE)) u_mem (
+    data_mem #(.DEPTH_WORDS(MEM_DEPTH_WORDS), .INIT_FILE(MEM_INIT_FILE)) u_mem (
         .clk        (clk),
         .instr_addr (pc),
         .instr_data (instr),
