@@ -446,8 +446,13 @@ synthesis will show its mapped resource use.
 | uart_tx | out | 1     | to `fpga_top.uart_tx_pin` |
 | uart_rx | in  | 1     | from `fpga_top.uart_rx_pin` |
 
-Parameters: `MEM_INIT_FILE` (passed to `data_mem.INIT_FILE`), and
-`CLK_FREQ_HZ` / `BAUD_RATE` (passed to `mmio`).
+Parameters:
+- `MEM_INIT_FILE` (passed to `data_mem.INIT_FILE`)
+- `MEM_DEPTH_WORDS` (passed to `data_mem.DEPTH_WORDS`). The default 16384
+  is the board's 64 KiB. `tb/arch_test` raises it to 4 MiB, because the
+  official branch/jump tests pad their code past 64 KiB to reach far
+  offsets.
+- `CLK_FREQ_HZ` / `BAUD_RATE` (passed to `mmio`)
 
 Single-cycle, one instruction per clock. `pc` addresses `data_mem`'s fetch
 port, and `decoder` → `control` → `regfile` / `alu` / `branch_unit` work

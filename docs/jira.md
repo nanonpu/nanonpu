@@ -253,11 +253,12 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] Core boots and runs a hand-written program in simulation
 
 #### NAN-58 · Pass official RISC-V RV32I architectural test suite in simulation
-- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu`, `gate-G2` · Blocked by: NAN-57, NAN-62 · Blocks: NAN-60 · PRD §5 FR-02, NFR-01
+- **Owner:** Sarvesh · **P0** (Highest) · Size L · Labels: `area-cpu`, `gate-G2` · Blocked by: NAN-57, NAN-62 · Blocks: NAN-60 · **Status: Done** · PRD §5 FR-02, NFR-01
 - Run the integrated core against the official suite until fully green.
+- **Result:** `tb/arch_test/` runs riscv-arch-test 2.7.4's 38 RV32I tests on `rtl/core.sv`: **38/38 pass**. Each test's signature matches the official reference, its register-write trace matches `pyref.py` exactly, and there's no X. The 8 initial failures were the branch/jump tests not fitting in 64 KiB (they pad to test far offsets), fixed by simulating with 4 MiB. There were no core bugs.
 - **Acceptance:**
-  - [ ] Official RV32I architectural test suite runs clean, no `x`/unknown propagation (NFR-01)
-  - [ ] Any failing test is diagnosed against `pyref.py`'s trace, not guessed at
+  - [x] Official RV32I architectural test suite runs clean, no `x`/unknown propagation (NFR-01)
+  - [x] Any failing test is diagnosed against `pyref.py`'s trace, not guessed at
 
 #### NAN-59 · FPGA top: blink + UART-echo bring-up (independent of CPU core)
 - **Owner:** Shorya · **P0** (Highest) · Size M · Labels: `area-sys`, `gate-G0` · Blocked by: NAN-48 · Blocks: NAN-60 · PRD §5 FR-03, interface_spec §9

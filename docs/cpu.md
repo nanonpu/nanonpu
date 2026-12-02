@@ -15,8 +15,12 @@ the ELF → `$readmemh` flow, with no X anywhere:
 - `hello.c` is GCC-compiled C through `startup.s` and libgcc, printing over
   the UART.
 
+It also passes the **official RISC-V RV32I architectural test suite**, 38/38
+(NAN-58, `tb/arch_test`). Every test is checked two ways: its signature
+must match the suite's official reference, and its register-write trace must
+match `pyref.py`.
+
 Not done yet:
-- the official architectural test suite (NAN-58, waits on `pyref.py`, NAN-62)
 - block-RAM memory timing (NAN-85)
 - running the core on the board (NAN-60). `fpga_top.sv` is still the
   standalone blink/UART-echo test.
@@ -46,9 +50,9 @@ Not done yet:
   does this with one `legal` flag that resets everything at the end, not
   per-case cleanup, which was easy to get half right. `fence` falls out as a
   no-op the same way. `ecall`/`ebreak` are also inert. Test programs end by
-  spinning on a jump-to-self, which `tb/core` detects, so the sim needs no
-  halt instruction. NAN-58 revisits this if the official suite needs
-  `ecall`.
+  spinning on a jump-to-self, which the testbenches detect, so the sim needs
+  no halt instruction. The official suite doesn't need `ecall` either:
+  `tb/arch_test/model_test.h` halts with the same jump-to-self.
 - **The core adds glue, not new modules.** Everything the module contracts
   don't cover lives in `core.sv` as a few muxes decoded from `opcode`, not
   as new control ports. That covers operand A for `lui`/`auipc`, the
@@ -71,6 +75,18 @@ Not done yet:
   one thing excluded is the core's extra "wait while `tx_busy`" loop
   iterations, identified by a UART STATUS load that saw busy = 1. Cycle-counter
   reads match too: both count one per instruction from reset.
+- **Official suite: riscv-arch-test 2.7.4, two references per test.** 2.7.4
+  is the last release that ships official reference signatures for RV32I.
+  Newer ones need the Sail model to generate them. `tb/arch_test` compares
+  each test's signature to that reference and its trace to `pyref`, so a
+  failure lands on the exact instruction where the core and the model
+  disagree. Making `sra` behave like `srl` on purpose failed `sra-01` on 35
+  words, as it should.
+- **The arch tests run with 4 MiB of memory, not 64 KiB.** The branch and
+  jump tests pad their code to test far offsets (`jal-01` is 1.7 MB), so
+  `tb/arch_test` builds the core with `MEM_DEPTH_WORDS` = 1M words and
+  links at 4 MiB. The instructions behave the same at any memory size; the
+  board build keeps 64 KiB.
 
 ## Key files
 
@@ -82,6 +98,13 @@ Not done yet:
   `SIM=icarus make all-programs` (or `PROGRAM=hello`). It builds the program
   first via `software/programs/Makefile`. The core test runs the UART at
   divisor 1 so printing is fast; `tb/mmio` covers the real 115200 timing.
+  `tb/core/harness.py` holds the run loop, the per-cycle X/opcode checks and
+  the `pyref` diff, shared with `tb/arch_test`.
+- `tb/arch_test/` — the official RV32I suite. `bash fetch_suite.sh` once
+  (sparse clone of riscv-arch-test 2.7.4 into a git-ignored folder), then
+  `SIM=icarus make suite` for all 38, or `make ARCH_TEST=add-01` for one.
+  `model_test.h` is our target definition (boot, halt, signature bounds), and
+  `link.ld` places `.text.init` at `RESET_PC`.
 - `software/programs/` — `rv32i_selftest.S`, `hello.c`, and the Makefile
   that turns them into `.hex` images.
 - `software/linker.ld`, `software/startup.s` — match `interface_spec.md`
@@ -127,3 +150,11 @@ Not done yet:
   integration bugs, both RTL work in `tb/core`). The ALU test uses the
   removed `.value.integer` on a 1-bit signal. One pc_fetch test reads `pc`
   while it's X during a reset re-assert. Tracked in NAN-86.
+- **The suite's `jalr` macro doesn't assemble with binutils ≥ 2.40.**
+  `TEST_JALR_OP` uses `la x0, 5b`, which newer `as` rejects.
+  `fetch_suite.sh` patches that one line to `auipc rd, 0; addi rd, rd, 0`:
+  the same value in the same two instructions, so the layout and signatures
+  are unchanged, and the official reference still checks them. If you
+  re-fetch the suite by hand, run the script so the patch is applied.
+- **`make` targets in `tb/arch_test` are absolute paths.** To build one
+  image by hand, use `make $PWD/build/<test>.hex`, not `build/<test>.hex`.
