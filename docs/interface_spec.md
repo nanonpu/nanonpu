@@ -28,6 +28,7 @@ one place, for people building different tasks in parallel to check against.
 9. [FPGA top level](#9-fpga-top-level)
 10. [Software side](#10-software-side)
 11. [Integrated core](#11-integrated-core)
+12. [CPU/NPU memory arbitration](#12-cpunpu-memory-arbitration)
 
 ---
 
@@ -467,6 +468,12 @@ synthesis will show its mapped resource use.
 | rst_n   | in  | 1     | active-low reset; `pc` ← `RESET_PC` |
 | uart_tx | out | 1     | to `fpga_top.uart_tx_pin` |
 | uart_rx | in  | 1     | from `fpga_top.uart_rx_pin` |
+| npu_mem_valid | in | 1 | NPU memory request (§12); tie low with no NPU |
+| npu_mem_write | in | 1 | 1 = word write, 0 = byte read |
+| npu_mem_addr  | in | 32 | byte address in main memory |
+| npu_mem_wdata | in | 32 | word to write |
+| npu_mem_ready | out | 1 | request completes on the next rising edge |
+| npu_mem_rdata | out | 8 | the addressed byte, for reads |
 
 Parameters:
 - `MEM_INIT_FILE` (passed to `data_mem.INIT_FILE`)
@@ -490,7 +497,7 @@ wiring the module contracts above don't already fix:
 | Load/store address | ALU result (`rs1 + imm`); store data is `rs2_data` |
 | `branch_unit.is_jal` / `is_jalr` | `jump` and opcode = JAL / JALR |
 | `pc_fetch` | `branch_target` and `jump_target` both = `branch_unit.target` |
-| `data_mem` `mem_read`/`mem_write` | gated off when `mmio.hit` |
+| `data_mem` load/store port | through `mem_arbiter` (§12): the CPU's request, gated off when `mmio.hit`, or otherwise a waiting NPU request |
 | Load value | `mmio.read_data` if `mmio.hit`, else `data_mem.read_data` |
 | Writeback (`rd_data`) | `pc_plus4` if `jump`, else load value if `mem_to_reg`, else ALU result |
 
@@ -499,3 +506,50 @@ wiring the module contracts above don't already fix:
 jump-to-self, which `tb/core` detects. MMIO loads aren't sign-extended or
 byte-selected, so use `lw` for MMIO registers (§8). Non-MMIO addresses
 above 64 KiB wrap onto main memory.
+
+## 12. CPU/NPU memory arbitration
+
+`rtl/mem_arbiter.sv` (inside `core`) · `tb/mem_arbiter`, `tb/arbitration`
+· NAN-69, PRD FR-12
+
+The NPU has no memory of its own (PRD §3), so it shares `data_mem`'s single
+load/store port with the CPU. The fetch port stays the CPU's alone.
+
+**Rule: the CPU always wins; the NPU waits.**
+- **Why the CPU must win:** it is single-cycle with no stall logic, so a
+  load/store has to happen in the cycle it executes.
+- **Why waiting is safe for the NPU:** its port is a valid/ready handshake.
+  It holds the request steady until it sees `npu_mem_ready`.
+
+In each cycle:
+
+| CPU this cycle | NPU request | Port goes to | `npu_mem_ready` |
+|---|---|---|---|
+| load/store to main memory | any | CPU | 0 (NPU keeps waiting) |
+| anything else (ALU, branch, jump, MMIO access, …) | valid | NPU | 1 |
+| anything else | none | idle | 0 |
+
+- **Timing (block RAM, §7):**
+  - The decision is combinational in the first half of the cycle.
+  - `data_mem` performs the winner's access on the falling edge.
+  - An NPU read gets its byte (`F3_BYTE_U`) on `npu_mem_rdata` in the second
+    half, and the NPU latches it on the next rising edge.
+  - An NPU write (`F3_WORD`) commits on the falling edge, before the NPU
+    sees ready.
+- **What the CPU sees:** nothing changes. Same cycle count, same results.
+  The NPU only ever uses cycles the CPU leaves free.
+- **Progress:** the NPU gets the port on every non-memory instruction. A
+  program spinning on `NPU_STATUS` uses MMIO loads, which leave main memory
+  free, so polling never starves the NPU. Only a loop made of nothing but
+  main-memory loads/stores could, and real loops always have branches.
+- **Software contract** (unchanged from the NPU register rules, §8): don't
+  write the NPU's inputs or read its output buffer until DONE. The arbiter
+  orders accesses; it does not protect buffers.
+- **Tested:** `tb/arbitration` runs the real NPU (9×5×11 matmul) while the
+  core runs `software/programs/bus_stress.S` (dense loads/stores).
+  - The NPU was refused 51 times and granted 299 times while the CPU ran.
+  - The CPU's cycle count was identical to running alone, and its trace
+    matched `pyref`.
+  - The NPU's result matched `pyref`'s NPU model.
+
+  Making the NPU win on purpose fails the test.

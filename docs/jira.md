@@ -355,9 +355,12 @@ code. See `docs/prd.md` §13 for the full table.
 #### NAN-69 · CPU/NPU shared-memory bus arbitration
 - **Owner:** Sarvesh (secondary) · **P1** (High) · Size M · Labels: `area-npu` · Blocked by: NAN-64, NAN-55 · Blocks: NAN-70 · PRD §5 FR-12
 - Reviewed by Shorya.
+- **Result:** `rtl/mem_arbiter.sv` inside `core`. **The CPU always wins; the NPU waits** for a cycle with no CPU main-memory load/store (`interface_spec.md` §12).
+  - `tb/arbitration`: the real core runs dense loads/stores while the real NPU runs a 9×5×11 matmul. The NPU was refused 51 times and granted 299 times. The CPU's cycle count was unchanged, its trace matched `pyref`, and the NPU's result matched `pyref`'s NPU model.
+  - `tb/mem_arbiter` checks the rule exhaustively.
 - **Acceptance:**
-  - [ ] Priority scheme defined (who stalls whom)
-  - [ ] Tested under at least one contended case
+  - [x] Priority scheme defined (who stalls whom)
+  - [x] Tested under at least one contended case
 
 #### NAN-70 · Integrate NPU RTL into FPGA top + extend MMIO address decode
 - **Owner:** Shorya · **P1** (High) · Size L · Labels: `area-npu`, `area-sys`, `gate-G3` · Blocked by: NAN-67, NAN-69, NAN-60 · Blocks: NAN-78, NAN-80, NAN-82 · PRD §5, interface_spec §9

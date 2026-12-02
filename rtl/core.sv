@@ -19,10 +19,19 @@ module core #(
     parameter int    CLK_FREQ_HZ   = 100_000_000,
     parameter int    BAUD_RATE     = 115_200
 ) (
-    input  logic clk,
-    input  logic rst_n,
-    output logic uart_tx,
-    input  logic uart_rx
+    input  logic        clk,
+    input  logic        rst_n,
+    output logic        uart_tx,
+    input  logic        uart_rx,
+
+    // NPU memory port (NAN-69): the NPU shares data_mem through mem_arbiter.
+    // Tie npu_mem_valid low when no NPU is attached.
+    input  logic        npu_mem_valid,
+    input  logic        npu_mem_write,
+    input  logic [31:0] npu_mem_addr,
+    input  logic [31:0] npu_mem_wdata,
+    output logic        npu_mem_ready,
+    output logic [7:0]  npu_mem_rdata
 );
 
     // ---- Fetch -----------------------------------------------------------
@@ -134,17 +143,43 @@ module core #(
 
     // Main memory gets every load/store that isn't MMIO. The address is the
     // ALU result (rs1 + imm); store data is rs2, and data_mem picks the byte
-    // lanes from addr[1:0] + funct3.
+    // lanes from addr[1:0] + funct3. mem_arbiter shares that one data port
+    // with the NPU: the CPU always wins, the NPU waits (§12).
+    logic        dm_read, dm_write;
+    logic [31:0] dm_addr, dm_wdata, dm_rdata;
+    logic [2:0]  dm_funct3;
+
+    mem_arbiter u_arb (
+        .cpu_read   (mem_read  && !mmio_hit),
+        .cpu_write  (mem_write && !mmio_hit),
+        .cpu_addr   (alu_result),
+        .cpu_wdata  (rs2_data),
+        .cpu_funct3 (funct3),
+        .cpu_rdata  (mem_rdata),
+        .npu_valid  (npu_mem_valid),
+        .npu_write  (npu_mem_write),
+        .npu_addr   (npu_mem_addr),
+        .npu_wdata  (npu_mem_wdata),
+        .npu_ready  (npu_mem_ready),
+        .npu_rdata  (npu_mem_rdata),
+        .mem_read   (dm_read),
+        .mem_write  (dm_write),
+        .mem_addr   (dm_addr),
+        .mem_wdata  (dm_wdata),
+        .mem_funct3 (dm_funct3),
+        .mem_rdata  (dm_rdata)
+    );
+
     data_mem #(.DEPTH_WORDS(MEM_DEPTH_WORDS), .INIT_FILE(MEM_INIT_FILE)) u_mem (
         .clk        (clk),
         .instr_addr (pc_next),    // BRAM fetch latches the next PC on the rising edge
         .instr_data (instr),
-        .addr       (alu_result),
-        .write_data (rs2_data),
-        .mem_read   (mem_read  && !mmio_hit),
-        .mem_write  (mem_write && !mmio_hit),
-        .funct3     (funct3),
-        .read_data  (mem_rdata)
+        .addr       (dm_addr),
+        .write_data (dm_wdata),
+        .mem_read   (dm_read),
+        .mem_write  (dm_write),
+        .funct3     (dm_funct3),
+        .read_data  (dm_rdata)
     );
 
     mmio #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) u_mmio (

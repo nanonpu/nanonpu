@@ -63,6 +63,13 @@ Not done yet:
   spinning on a jump-to-self, which the testbenches detect, so the sim needs
   no halt instruction. The official suite doesn't need `ecall` either:
   `tb/arch_test/model_test.h` halts with the same jump-to-self.
+- **The NPU shares main memory, and the CPU always wins (NAN-69).**
+  `mem_arbiter.sv` sits between the core and `data_mem`'s load/store port.
+  A CPU load/store takes the port; in every other cycle a waiting NPU
+  request gets it. The CPU can't stall (single-cycle, no stall logic) and
+  the NPU's valid/ready port can wait, so this needs no fairness FSM. The CPU
+  never runs slower because of the NPU. Rule table and test are in
+  `interface_spec.md` §12.
 - **The core adds glue, not new modules.** Everything the module contracts
   don't cover lives in `core.sv` as a few muxes decoded from `opcode`, not
   as new control ports. That covers operand A for `lui`/`auipc`, the
@@ -110,6 +117,10 @@ Not done yet:
   divisor 1 so printing is fast; `tb/mmio` covers the real 115200 timing.
   `tb/core/harness.py` holds the run loop, the per-cycle X/opcode checks and
   the `pyref` diff, shared with `tb/arch_test`.
+- `rtl/mem_arbiter.sv` + `tb/mem_arbiter/` (unit) + `tb/arbitration/` — CPU/NPU
+  sharing of main memory. `tb/arbitration` puts the real core and the real
+  NPU in one wrapper (`arb_top.sv`) and runs `software/programs/bus_stress.S`
+  against an NPU matmul.
 - `tb/arch_test/` — the official RV32I suite. `bash fetch_suite.sh` once
   (sparse clone of riscv-arch-test 2.7.4 into a git-ignored folder), then
   `SIM=icarus make suite` for all 38, or `make ARCH_TEST=add-01` for one.
@@ -123,6 +134,11 @@ Not done yet:
 
 ## Gotchas
 
+- **Tie off `core`'s NPU port when there's no NPU.** `npu_mem_valid` and the
+  other `npu_mem_*` inputs must be driven, for example to 0. Left unconnected
+  they float to Z, the arbiter's grant goes X, and every load/store breaks.
+  `tb/core/harness.py` ties them low when the core is the top level, and
+  `fpga_top` must tie them until NAN-70 connects the NPU.
 - **Sample the core in the second half of the cycle.** With block RAM, a
   load's value appears just *after* the falling edge. `tb/core/harness.py`
   waits for the falling edge plus 1 ns before reading `wb_data`; sampling
