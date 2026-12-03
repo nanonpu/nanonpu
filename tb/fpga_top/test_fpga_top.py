@@ -8,6 +8,8 @@ must equal what hello.c computes (same expectation tb/core checks, and
 tb/core also matches it bit-exactly against pyref.py).
 """
 
+import os
+
 import cocotb
 from cocotb.clock import Clock
 from cocotb.triggers import FallingEdge, RisingEdge, Timer, with_timeout
@@ -16,17 +18,18 @@ from cocotb.utils import get_sim_time
 from test_core import hello_expected
 
 TERMINAL_BIT_NS = 8681          # 115200 baud, as the laptop's USB-UART sees it
+PROGRAM = os.environ.get("PROGRAM", "hello")
 
 
 async def receive_byte(pin):
     await FallingEdge(pin)
-    await Timer(TERMINAL_BIT_NS // 2, unit="ns")
+    await Timer(TERMINAL_BIT_NS // 2, "ns")
     assert int(pin.value) == 0, "bad start bit"
     value = 0
     for i in range(8):
-        await Timer(TERMINAL_BIT_NS, unit="ns")
+        await Timer(TERMINAL_BIT_NS, "ns")
         value |= int(pin.value) << i
-    await Timer(TERMINAL_BIT_NS, unit="ns")
+    await Timer(TERMINAL_BIT_NS, "ns")
     assert int(pin.value) == 1, "bad stop bit"
     return value
 
@@ -34,8 +37,8 @@ async def receive_byte(pin):
 async def power_on(dut):
     dut.uart_rx_pin.value = 1
     dut.rst_btn.value = 1                       # holding the reset button
-    cocotb.start_soon(Clock(dut.clk_ext, 10, unit="ns").start())
-    await Timer(500, unit="ns")
+    cocotb.start_soon(Clock(dut.clk_ext, 10, "ns").start())
+    await Timer(500, "ns")
 
 
 @cocotb.test()
@@ -60,7 +63,7 @@ async def test_cpu_clock_and_reset(dut):
     assert int(dut.led.value) >> 1 & 1 == 1, "led[1] should show the core running"
 
 
-@cocotb.test()
+@cocotb.test(skip=PROGRAM != "hello")
 async def test_board_prints_hello_over_uart(dut):
     """Release reset and read hello.c's output off the TX pin at 115200 baud."""
     expected = hello_expected()
@@ -74,3 +77,18 @@ async def test_board_prints_hello_over_uart(dut):
     assert got == expected, f"UART output mismatch:\n got: {got!r}\n exp: {expected!r}"
     dut._log.info("board printed %d bytes over UART at 115200 baud, matching hello.c",
                   len(expected))
+
+
+@cocotb.test(skip=PROGRAM != "npu_driver")
+async def test_board_runs_npu_driver(dut):
+    """Execute the driver on the real CPU and check serial data against NumPy."""
+    from check_npu_driver import check_uart
+
+    await power_on(dut)
+    dut.rst_btn.value = 0
+    status = await with_timeout(receive_byte(dut.uart_tx_pin), 3, "ms")
+    payload = bytearray([status])
+    if status == 0:
+        for _ in range(16):
+            payload.append(await with_timeout(receive_byte(dut.uart_tx_pin), 1, "ms"))
+    check_uart(payload)

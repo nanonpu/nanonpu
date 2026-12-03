@@ -24,6 +24,7 @@ UART_RXDATA = UART_BASE + 0x8
 CYCLE_BASE = 0x1000_1000
 CYCLE_LO = CYCLE_BASE + 0x0
 CYCLE_HI = CYCLE_BASE + 0x4
+NPU_BASE = 0x1000_2000
 
 TX_BUSY = 1 << 0
 RX_READY = 1 << 1
@@ -36,6 +37,7 @@ async def reset(dut):
     dut.mem_read.value = 0
     dut.mem_write.value = 0
     dut.uart_rx.value = 1
+    dut.npu_reg_rdata.value = 0
     dut.rst_n.value = 0
     await RisingEdge(dut.clk)
     await RisingEdge(dut.clk)
@@ -119,11 +121,13 @@ async def test_reset_state(dut):
 
 @cocotb.test()
 async def test_address_decode(dut):
-    """Only the UART (16 B) and cycle-counter (8 B) windows hit; everything else reads 0, hit=0."""
+    """Check the UART, cycle-counter, and enabled NPU address windows."""
     await reset(dut)
     hits = [UART_BASE + o for o in (0x0, 0x4, 0x8, 0xC, 0x3)] + [CYCLE_LO, CYCLE_HI, CYCLE_BASE + 7]
+    hits += [NPU_BASE, NPU_BASE + 0x1F]
     misses = [0x0000_0000, 0x0000_FFFC, 0x0FFF_FFFC, UART_BASE - 1, UART_BASE + 0x10,
-              CYCLE_BASE - 4, CYCLE_BASE + 8, 0x2000_0000, 0xFFFF_FFFC]
+              CYCLE_BASE - 4, CYCLE_BASE + 8, NPU_BASE - 1, NPU_BASE + 0x20,
+              0x2000_0000, 0xFFFF_FFFC]
     for a in hits:
         _, hit = await peek(dut, a)
         assert hit == 1, f"{a:#010x} should hit"
@@ -131,6 +135,25 @@ async def test_address_decode(dut):
         data, hit = await peek(dut, a)
         assert (data, hit) == (0, 0), f"{a:#010x}: got data={data:#x} hit={hit}"
     assert (await peek(dut, UART_BASE + 0xC))[0] == 0  # reserved word reads 0
+
+
+@cocotb.test()
+async def test_npu_register_bridge(dut):
+    await reset(dut)
+    dut.npu_reg_rdata.value = 0x12345678
+    assert await bus_read(dut, NPU_BASE + 4) == 0x12345678
+    assert int(dut.npu_reg_offset.value) == 4
+    assert int(dut.npu_reg_write.value) == 0
+    assert await bus_read(dut, NPU_BASE + 5) == 0
+    dut.mem_write.value = 1
+    for addr, expected in ((NPU_BASE, 1), (NPU_BASE + 0x1C, 1),
+                           (NPU_BASE + 1, 0), (NPU_BASE + 0x20, 0),
+                           (CYCLE_LO, 0), (UART_STATUS, 0)):
+        dut.addr.value = addr
+        await Timer(1, unit="ns")
+        assert int(dut.npu_reg_write.value) == expected
+        if expected:
+            assert int(dut.npu_reg_offset.value) == addr - NPU_BASE
 
 
 @cocotb.test()

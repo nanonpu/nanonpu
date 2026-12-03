@@ -1,4 +1,5 @@
-// Memory-mapped I/O: UART + 64-bit cycle counter. See docs/interface_spec.md
+// Memory-mapped I/O: UART, cycle counter, and optional NPU register bridge.
+// See docs/interface_spec.md
 // §8 for the address map and register layout; the bases and sizes come from
 // nanonpu_pkg.sv. `hit` tells the core this access belongs to MMIO, not main
 // memory: take read_data from here and don't write data_mem.
@@ -11,7 +12,8 @@ import nanonpu_pkg::*;
 
 module mmio #(
     parameter int CLK_FREQ_HZ = 100_000_000,
-    parameter int BAUD_RATE   = 115_200
+    parameter int BAUD_RATE   = 115_200,
+    parameter bit ENABLE_NPU  = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -22,7 +24,10 @@ module mmio #(
     output logic [31:0] read_data,
     output logic        hit,
     output logic        uart_tx,
-    input  logic        uart_rx
+    input  logic        uart_rx,
+    output logic [4:0]  npu_reg_offset,
+    output logic        npu_reg_write,
+    input  logic [31:0] npu_reg_rdata
 );
 
     // Word index inside each region.
@@ -32,14 +37,18 @@ module mmio #(
     localparam logic       CYCLE_LO    = 1'b0; // +0x0  R: cycle_count[31:0]
     localparam logic       CYCLE_HI    = 1'b1; // +0x4  R: cycle_count[63:32]
 
-    logic [31:0] uart_off, cycle_off;
-    logic        uart_sel, cycle_sel;
+    logic [31:0] uart_off, cycle_off, npu_off;
+    logic        uart_sel, cycle_sel, npu_sel;
 
     assign uart_off  = addr - MMIO_UART_BASE;
     assign cycle_off = addr - MMIO_CYCLE_CNT_BASE;
+    assign npu_off   = addr - MMIO_NPU_BASE;
     assign uart_sel  = (uart_off  < MMIO_UART_SIZE);
     assign cycle_sel = (cycle_off < MMIO_CYCLE_CNT_SIZE);
-    assign hit       = uart_sel || cycle_sel;
+    assign npu_sel   = ENABLE_NPU && (npu_off < MMIO_NPU_SIZE);
+    assign hit       = uart_sel || cycle_sel || npu_sel;
+    assign npu_reg_offset = npu_off[4:0];
+    assign npu_reg_write  = npu_sel && mem_write && (addr[1:0] == 2'b00);
 
     logic [63:0] cycle_count;
 
@@ -83,6 +92,8 @@ module mmio #(
             endcase
         end else if (cycle_sel) begin
             read_data = (cycle_off[2] == CYCLE_HI) ? cycle_count[63:32] : cycle_count[31:0];
+        end else if (npu_sel && (addr[1:0] == 2'b00)) begin
+            read_data = npu_reg_rdata;
         end
     end
 

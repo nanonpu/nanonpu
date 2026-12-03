@@ -29,7 +29,11 @@ module arb_top #(
         .npu_mem_addr  (npu_addr),
         .npu_mem_wdata (npu_wdata),
         .npu_mem_ready (npu_ready),
-        .npu_mem_rdata (npu_rdata)
+        .npu_mem_rdata (npu_rdata),
+        .npu_reg_offset (),
+        .npu_reg_write  (),
+        .npu_reg_wdata  (),
+        .npu_reg_rdata  (32'b0)
     );
 
     npu u_npu (
