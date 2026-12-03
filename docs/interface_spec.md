@@ -324,7 +324,9 @@ changed (the standard `rdcycleh` idiom). There is no latch.
 
 ### NPU registers
 
-Locked in NAN-64. Base `MMIO_NPU_BASE` = `0x1000_2000` (`nanonpu_pkg.sv`).
+Locked in NAN-64. The eight 32-bit registers occupy 32 bytes from
+`MMIO_NPU_BASE` = `0x1000_2000` through `0x1000_201F` inclusive
+(`rtl/nanonpu_pkg.sv`). Table offsets are in bytes.
 `mmio.hit` covers this window when `ENABLE_NPU` is set, as it is on the
 Basys 3 top. Aligned stores reach the NPU registers only for word stores.
 Software accesses this block with aligned 32-bit RV32I `lw` and `sw`.
@@ -398,9 +400,10 @@ Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
   (the board clock is alive); `led[1]` is on while the core is out of reset;
   the rest are off.
 
-`tb/fpga_top` simulates exactly this design: the 100 MHz clock, the reset
-button, and `hello.hex` in block RAM. It reads the program's output off
-`uart_tx_pin` at 115200 baud.
+`tb/fpga_top` simulates the 100 MHz board clock, reset button, CPU, NPU
+and shared RAM. It samples `uart_tx_pin` at 115200 baud. Select `hello`
+for the CPU UART check, `npu_driver` for a NumPy-checked multiply, or
+`nan78` for the [compiler report comparison](compiler.md#nan-78-fpga-comparison).
 
 **Board: Digilent Basys 3, AMD/Xilinx Artix-7 XC7A35T-1CPG236C** (NAN-48).
 Toolchain: Vivado 2026.2 with the free, node-locked **Vivado Basic Tier**
