@@ -385,6 +385,9 @@ Write START, poll for DONE or ERROR, and on DONE load the word at
 | uart_tx_pin | out | 1     | UART TX to USB-serial bridge         |
 | uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
 | led         | out | 16    | status LEDs, `led[i]` = board LED *i* |
+| seg         | out | 7     | 7-segment cathodes a–g (`seg[0]` = a), active low (NAN-80) |
+| dp          | out | 1     | decimal point, active low; always off |
+| an          | out | 4     | digit anodes, active low; `an[0]` = rightmost digit |
 
 Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 (passed to `core`, §11).
@@ -404,6 +407,10 @@ Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 - **LEDs:** `led[0]` blinks at about 1.49 Hz from the 100 MHz oscillator
   (the board clock is alive); `led[1]` is on while the core is out of reset;
   the rest are off.
+- **7-segment display (NAN-80):** `seg7` shows the core's DISPLAY
+  register (§8) as hex digits, scanning one digit at a time
+  (`SCAN_BITS` = 17, about 190 Hz per digit at 25 MHz). Pins are in
+  `fpga/constraints.xdc`.
 
 `tb/fpga_top` simulates the 100 MHz board clock, reset button, CPU, NPU
 and shared RAM. It samples `uart_tx_pin` at 115200 baud. Select `hello`
@@ -419,6 +426,10 @@ Manage Licenses → Load License.
 **First board build (NAN-60):** `RAMB36=16`, WNS +0.667 ns at 25 MHz, about
 1.2k LUTs (5.6%), 0 DSPs. The board's UART output for `hello` matches the
 simulation's 111 expected bytes exactly.
+
+**With the NPU and display (NAN-80):** about 8.2k LUTs, WNS +0.049 ns at
+25 MHz. This needs `build.tcl`'s timing-driven directives (default settings
+gave −0.443 ns on the half-cycle fetch → data-port path).
 
 **Build and run on the board:**
 1. In WSL, build the program image: `make -C software/programs`. This
@@ -438,6 +449,15 @@ simulation's 111 expected bytes exactly.
    `hello.c`'s output, ending in `DONE`.
 6. To run it again, press and release the center button. LED1 lights while
    the core is out of reset.
+
+**Draw-a-digit demo (NAN-80):** build `nan80_draw` in WSL with
+`python3 software/programs/build_nan80.py build`, check it on pyref with
+`… verify`, then `bash fpga/build.sh nan80_draw` and program the board.
+On the PC, run `python software/programs/draw_digit.py --port COM3` (the
+board's serial port), draw a digit, and release the mouse. The board
+classifies it with the NPU and on the CPU alone, shows the digit on the
+rightmost 7-segment digit, and replies with both cycle counts. See
+[`compiler.md`](compiler.md#nan-80-draw-a-digit-demo-and-benchmark).
 
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|
