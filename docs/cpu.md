@@ -209,10 +209,14 @@ timing closes at 25 MHz (WNS +0.667 ns), and the design uses about 1.2k LUTs
   `parameter string` down the hierarchy (`Unable to bind variable`).
   `core.MEM_INIT_FILE` and `data_mem.INIT_FILE` are untyped for that
   reason; don't "fix" them to `string`.
-- **`alu` and `pc_fetch` testbenches fail under cocotb 2 on main** (not
-  integration bugs, both RTL work in `tb/core`). The ALU test uses the
-  removed `.value.integer` on a 1-bit signal. One pc_fetch test reads `pc`
-  while it's X during a reset re-assert. Tracked in NAN-86.
+- **cocotb 2: read 1-bit signals with `int(dut.x.value)`.** `.value.integer`
+  no longer exists on 1-bit signals; `int()` works for every width
+  (NAN-86 fixed `tb/alu`; NAN-52 did the same for `tb/control`).
+- **cocotb 2 + Icarus drop writes made at simulation time 0.** A test that
+  runs first and drives inputs immediately leaves them `Z`. In `tb/pc_fetch`
+  that left `rst_n` floating and `pc` X. Wait 1 ns (`await Timer(1,
+  unit="ns")`) before driving anything in a test that may run first
+  (NAN-86).
 - **The suite's `jalr` macro doesn't assemble with binutils ≥ 2.40.**
   `TEST_JALR_OP` uses `la x0, 5b`, which newer `as` rejects.
   `fetch_suite.sh` patches that one line to `auipc rd, 0; addi rd, rd, 0`:
