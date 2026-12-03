@@ -325,7 +325,8 @@ changed (the standard `rdcycleh` idiom). There is no latch.
 ### NPU registers
 
 Locked in NAN-64. Base `MMIO_NPU_BASE` = `0x1000_2000` (`nanonpu_pkg.sv`).
-`mmio.hit` doesn't cover this window yet; NAN-70 adds it.
+`mmio.hit` covers this window when `ENABLE_NPU` is set, as it is on the
+Basys 3 top. Aligned stores reach the NPU registers only for word stores.
 Software accesses this block with aligned 32-bit RV32I `lw` and `sw`.
 Reserved bits read zero and writes to them have no effect. The CPU must
 use word accesses even though the input matrices contain bytes.
@@ -381,7 +382,7 @@ Write START, poll for DONE or ERROR, and on DONE load the word at
 Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 (passed to `core`, §11).
 
-**Contents (NAN-60): the integrated core on the board.**
+**Contents (NAN-60 and NAN-70): the integrated core and NPU.**
 - **Clock:** `clk_ext` (100 MHz) ÷ 4 → `clk_cpu` = **25 MHz**. An even
   divide gives a 50% duty cycle, which the core needs because block RAM uses
   both edges (§7). `fpga/constraints.xdc` declares it as a generated clock,
@@ -389,8 +390,10 @@ Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 - **Reset:** the center button asserts reset immediately; it releases
   through a 2-flop synchronizer on `clk_cpu`.
 - **`core`** runs with `CLK_FREQ_HZ` = 25 MHz and `BAUD_RATE` = 115200. Its
-  UART drives `uart_tx_pin`/`uart_rx_pin` directly. Its NPU memory port
-  (§12) is tied idle until NAN-70 adds the NPU.
+  UART drives `uart_tx_pin`/`uart_rx_pin` directly.
+- **`npu`** shares the CPU clock and reset. The core connects the NPU
+  registers to MMIO and its operand and result memory requests to the
+  shared-memory arbiter (§12).
 - **LEDs:** `led[0]` blinks at about 1.49 Hz from the 100 MHz oscillator
   (the board clock is alive); `led[1]` is on while the core is out of reset;
   the rest are off.

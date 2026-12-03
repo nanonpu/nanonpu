@@ -25,6 +25,7 @@ set sources {nanonpu_pkg alu regfile decoder control pc_fetch branch_unit
              data_mem uart_tx uart_rx mmio mem_arbiter core fpga_top}
 set files {}
 foreach s $sources { lappend files [file join $rtl_dir "$s.sv"] }
+lappend files [file join $repo_dir npu rtl npu.sv]
 read_verilog -sv $files
 read_xdc [file join $fpga_dir constraints.xdc]
 

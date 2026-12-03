@@ -148,8 +148,8 @@ timing closes at 25 MHz (WNS +0.667 ns), and the design uses about 1.2k LUTs
 - **Tie off `core`'s NPU port when there's no NPU.** `npu_mem_valid` and the
   other `npu_mem_*` inputs must be driven, for example to 0. Left unconnected
   they float to Z, the arbiter's grant goes X, and every load/store breaks.
-  `tb/core/harness.py` ties them low when the core is the top level, and
-  `fpga_top` must tie them until NAN-70 connects the NPU.
+  `tb/core/harness.py` ties them low when the core is the top level.
+  `fpga_top` connects them to the NPU.
 - **Sample the core in the second half of the cycle.** With block RAM, a
   load's value appears just *after* the falling edge. `tb/core/harness.py`
   waits for the falling edge plus 1 ns before reading `wb_data`; sampling

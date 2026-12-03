@@ -17,7 +17,8 @@ module core #(
     parameter        MEM_INIT_FILE = "",          // $readmemh image from software/elf2mem.sh
     parameter int    MEM_DEPTH_WORDS = 16384,     // 64 KiB on the board; tb/arch_test raises it
     parameter int    CLK_FREQ_HZ   = 100_000_000,
-    parameter int    BAUD_RATE     = 115_200
+    parameter int    BAUD_RATE     = 115_200,
+    parameter bit    ENABLE_NPU    = 1'b0
 ) (
     input  logic        clk,
     input  logic        rst_n,
@@ -31,7 +32,12 @@ module core #(
     input  logic [31:0] npu_mem_addr,
     input  logic [31:0] npu_mem_wdata,
     output logic        npu_mem_ready,
-    output logic [7:0]  npu_mem_rdata
+    output logic [7:0]  npu_mem_rdata,
+
+    output logic [4:0]  npu_reg_offset,
+    output logic        npu_reg_write,
+    output logic [31:0] npu_reg_wdata,
+    input  logic [31:0] npu_reg_rdata
 );
 
     // ---- Fetch -----------------------------------------------------------
@@ -182,7 +188,11 @@ module core #(
         .read_data  (dm_rdata)
     );
 
-    mmio #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE)) u_mmio (
+    logic npu_store;
+    assign npu_reg_write = npu_store && (funct3 == F3_WORD);
+    assign npu_reg_wdata = rs2_data;
+
+    mmio #(.CLK_FREQ_HZ(CLK_FREQ_HZ), .BAUD_RATE(BAUD_RATE), .ENABLE_NPU(ENABLE_NPU)) u_mmio (
         .clk        (clk),
         .rst_n      (rst_n),
         .addr       (alu_result),
@@ -191,6 +201,9 @@ module core #(
         .mem_write  (mem_write),
         .read_data  (mmio_rdata),
         .hit        (mmio_hit),
+        .npu_reg_offset (npu_reg_offset),
+        .npu_reg_write  (npu_store),
+        .npu_reg_rdata  (npu_reg_rdata),
         .uart_tx    (uart_tx),
         .uart_rx    (uart_rx)
     );

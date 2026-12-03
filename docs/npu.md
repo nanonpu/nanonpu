@@ -48,8 +48,12 @@ is accepted. Invalid configurations report ERROR before any memory access.
    to execute the binary in the Python model and compare its UART output.
 3. Run `make -C tb/npu driver` with NumPy available to cocotb. This runs
    the same binary with the Python CPU driving the real NPU RTL ports.
-4. Once NAN-70 wires the NPU into the FPGA, capture raw UART bytes at
-   115200 baud, 8N1, from reset. Verify the capture with
+4. Run `make -C tb/fpga_top PROGRAM=npu_driver` for the integrated RTL
+   simulation. It runs the assembly driver on the CPU RTL and checks the
+   real UART TX signal against NumPy.
+5. Build the Basys 3 bitstream with `bash fpga/build.sh npu_driver`,
+   program the board, and capture raw UART bytes at 115200 baud, 8N1,
+   from reset. Verify the capture with
    `python software/programs/check_npu_driver.py --uart capture.bin`.
 
 The UART response starts with one status byte. Zero means success and is
@@ -58,6 +62,11 @@ One means the NPU rejected the request. Two means the driver timed out.
 
 ## Gotchas
 
+- The Basys 3 top enables the NPU's MMIO window and connects its register
+  and memory ports. CPU-only builds of the core leave the window disabled.
+  The memory arbiter gives the CPU priority for RAM loads and stores.
+  Polling NPU status goes through MMIO, leaving the RAM data port free
+  for the accelerator.
 - NAN-70 connects the standalone ports to the system. `reg_offset` is the
   byte offset within the NPU register window. A memory transfer completes
   on a rising edge with `mem_valid` and `mem_ready` both high. For reads,
