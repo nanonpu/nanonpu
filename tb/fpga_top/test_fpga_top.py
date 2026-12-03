@@ -92,3 +92,19 @@ async def test_board_runs_npu_driver(dut):
         for _ in range(16):
             payload.append(await with_timeout(receive_byte(dut.uart_tx_pin), 1, "ms"))
     check_uart(payload)
+
+
+@cocotb.test(skip=PROGRAM != "nan78")
+async def test_board_runs_compiler_offload(dut):
+    from validate_compiled_fpga import BUILD, decode_report
+
+    expected = (BUILD / "nan78.expected.bin").read_bytes()
+    decode_report(expected)
+    await power_on(dut)
+    dut.rst_btn.value = 0
+
+    async def capture():
+        return bytes([await receive_byte(dut.uart_tx_pin) for _ in expected])
+
+    got = await with_timeout(capture(), 30, "ms")
+    assert got == expected, f"UART mismatch: expected {expected.hex()}, received {got.hex()}"

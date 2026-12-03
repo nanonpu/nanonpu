@@ -75,6 +75,28 @@ against pyref.py... before it is trusted on real FPGA hardware") as one
 named gate, rather than two separately-named tests that happen to cover
 both modes.
 
+### NAN-78 FPGA comparison
+
+Run `python software/programs/validate_compiled_fpga.py prepare` with
+NumPy, LLVM `llc`, and an RV32I-capable GCC/binutils toolchain on PATH.
+Use `--cross riscv32-unknown-elf-` if that is your tool prefix. The default
+input is a deterministic signed-byte test pattern. To use a quantized
+image instead, pass `--input` with a file containing 784 raw int8 bytes.
+
+The script builds the committed classifier in NPU-offload mode, links the
+UART report program, and runs the binary in `pyref`. It saves the matching
+`nan78.hex` and `nan78.expected.bin` under `software/programs/build/`.
+The expected report contains the NPU status byte, the signed int32 digit,
+and ten signed int32 logits, with words in little-endian order.
+
+1. Run `make -C tb/fpga_top PROGRAM=nan78` to compare the FPGA
+   top-level RTL's serial output with the same report in simulation.
+2. Run `bash fpga/build.sh nan78`. With the Basys 3 USB connection,
+   program it using `vivado -mode batch -source fpga/program.tcl`.
+3. Capture 45 raw bytes from reset at 115200 baud, 8N1. Run
+   `python software/programs/validate_compiled_fpga.py check capture.bin`
+   to verify the board output against the reference from the same build.
+
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
 (R/I/S/B/U/J, all ALU ops, loads/stores with sign/zero extension,

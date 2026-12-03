@@ -18,6 +18,7 @@ VERILOG_SOURCES = $(RTL)/nanonpu_pkg.sv $(RTL)/alu.sv $(RTL)/regfile.sv \
                   $(RTL)/../npu/rtl/npu.sv $(RTL)/fpga_top.sv
 TOPLEVEL = fpga_top
 MODULE   = test_fpga_top
+SIM_BUILD = sim_build/$(PROGRAM)
 
 ifeq ($(SIM),icarus)
 COMPILE_ARGS += -Pfpga_top.MEM_INIT_FILE=\"$(HEX)\"
@@ -31,7 +32,9 @@ export PYTHONPATH := $(PWD)/../core:$(PROG_DIR):$(PYTHONPATH)
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
 $(SIM_BUILD)/sim.vvp $(SIM_BUILD)/Vtop: $(HEX)
+ifneq ($(PROGRAM),nan78)
 $(HEX): FORCE
 	$(MAKE) -C $(PROG_DIR) build/$(PROGRAM).hex
+endif
 
 .PHONY: FORCE
