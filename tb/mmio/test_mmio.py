@@ -25,6 +25,7 @@ CYCLE_BASE = 0x1000_1000
 CYCLE_LO = CYCLE_BASE + 0x0
 CYCLE_HI = CYCLE_BASE + 0x4
 NPU_BASE = 0x1000_2000
+DISPLAY = 0x1000_3000
 
 TX_BUSY = 1 << 0
 RX_READY = 1 << 1
@@ -124,9 +125,10 @@ async def test_address_decode(dut):
     """Check the UART, cycle-counter, and enabled NPU address windows."""
     await reset(dut)
     hits = [UART_BASE + o for o in (0x0, 0x4, 0x8, 0xC, 0x3)] + [CYCLE_LO, CYCLE_HI, CYCLE_BASE + 7]
-    hits += [NPU_BASE, NPU_BASE + 0x1F]
+    hits += [NPU_BASE, NPU_BASE + 0x1F, DISPLAY, DISPLAY + 3]
     misses = [0x0000_0000, 0x0000_FFFC, 0x0FFF_FFFC, UART_BASE - 1, UART_BASE + 0x10,
               CYCLE_BASE - 4, CYCLE_BASE + 8, NPU_BASE - 1, NPU_BASE + 0x20,
+              DISPLAY - 1, DISPLAY + 4,
               0x2000_0000, 0xFFFF_FFFC]
     for a in hits:
         _, hit = await peek(dut, a)
@@ -154,6 +156,24 @@ async def test_npu_register_bridge(dut):
         assert int(dut.npu_reg_write.value) == expected
         if expected:
             assert int(dut.npu_reg_offset.value) == addr - NPU_BASE
+
+
+@cocotb.test()
+async def test_display_register(dut):
+    """DISPLAY (NAN-80): resets to 0, stores keep [19:0], reads back and drives
+    the display port; loads and writes elsewhere leave it alone."""
+    await reset(dut)
+    assert await bus_read(dut, DISPLAY) == 0
+    assert int(dut.display.value) == 0
+    await bus_write(dut, DISPLAY, 0xFFFF_1234)    # [31:20] dropped
+    assert int(dut.display.value) == 0xF1234
+    assert await bus_read(dut, DISPLAY) == 0xF1234
+    assert await bus_read(dut, DISPLAY + 2) == 0xF1234   # addr[1:0] ignored
+    for a in (UART_TXDATA, CYCLE_LO, DISPLAY - 4, DISPLAY + 4, 0x0000_3000):
+        await bus_write(dut, a, 0)
+    assert int(dut.display.value) == 0xF1234
+    await bus_write(dut, DISPLAY, 0x0001_0007)    # one lit digit showing 7
+    assert await bus_read(dut, DISPLAY) == 0x10007
 
 
 @cocotb.test()
