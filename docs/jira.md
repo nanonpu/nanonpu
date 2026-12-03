@@ -440,7 +440,9 @@ code. See `docs/prd.md` §13 for the full table.
 ### EP-DEMO · Demo & Docs — [NAN-47](https://sharibmasum.atlassian.net/browse/NAN-47)
 
 #### NAN-79 · End-to-end demo: compiled digit classifier on FPGA
-- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-demo` · Blocked by: NAN-78 · Blocks: NAN-80, NAN-83, NAN-84 · PRD §5 FR-20, §4.3
+- **Owner:** Sharib · **P2** (Medium) · Size M · Labels: `area-demo` · Blocked by: NAN-78 · Blocks: NAN-80, NAN-83, NAN-84 · **Status: In Review** · PRD §5 FR-20, §4.3
+- `software/programs/nan79_demo.S` + `run_digit_demo.py` (`docs/compiler.md`'s "NAN-79 end-to-end demo" section): builds the compiled classifier (mode=cpu_npu) against a real held-out MNIST test image the quantized reference already gets right, confirms `pyref.py` prints the exact expected `DIGIT=<n>\n` text, and emits the FPGA-loadable `.hex` image plus that expected text for a real UART capture to be diffed against. `make -C tb/fpga_top PROGRAM=nan79_demo` runs the same image against the real RTL in simulation.
+- **Remaining:** programming the physical Basys 3 (`fpga/build.sh nan79_demo` + `fpga/program.tcl`, Vivado) and capturing its UART output — needs the board and Vivado on a machine with USB access to it, which this session doesn't have. Whoever has the board: run the hardware steps in `docs/compiler.md`, then `run_digit_demo.py check <capture>` and flip this to Done.
 - **Acceptance:**
   - [ ] Compiled digit classifier runs on the FPGA
   - [ ] Correct digit printed over UART for a held-out test image

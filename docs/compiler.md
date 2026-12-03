@@ -97,6 +97,35 @@ and ten signed int32 logits, with words in little-endian order.
    `python software/programs/validate_compiled_fpga.py check capture.bin`
    to verify the board output against the reference from the same build.
 
+### NAN-79 end-to-end demo (`prd.md` FR-20, the Full tier's "done" condition)
+
+`run_digit_demo.py prepare` is the same compile→link→pyref pipeline as
+NAN-78's `validate_compiled_fpga.py`, but it picks a **real held-out MNIST
+test image** (the first one in `test_set[:20]` the quantized reference
+already classifies correctly — the demo shows a right answer, not a lucky
+one) instead of a synthetic byte pattern, and the linked program
+(`nan79_demo.S`) prints something a person reads directly off a serial
+terminal: `DIGIT=<n>\n`, not a binary status/logits report. It writes
+`nan79_demo.hex` and `nan79_demo.expected.txt` to `software/programs/build/`,
+after confirming `pyref.py` prints exactly that text for the image it
+picked.
+
+1. Run `make -C tb/fpga_top PROGRAM=nan79_demo` to run the same image
+   against the real NPU/CPU RTL in `fpga_top` instead of `pyref`'s
+   software model.
+2. Run `bash fpga/build.sh nan79_demo`, then program the board with
+   `vivado -mode batch -source fpga/program.tcl`.
+3. Open a 115200 8N1 serial terminal and reset the board — it should
+   print `DIGIT=<n>\n` once. `python software/programs/run_digit_demo.py
+   check capture.txt` compares a captured line against the expected text.
+
+Needs an RV32I-capable toolchain and LLVM `llc`, same as NAN-78's script
+(`--cross`/`--llc` flags). Steps 2–3 need the physical Basys 3 and Vivado
+on a machine with USB access to it — this repo's tooling prepares
+everything up to that point and verifies it against `pyref.py`, but
+actually programming the board and reading its UART output is the one
+step that has to happen on hardware, by hand.
+
 `software/model/pyref.py` (NAN-62, FR-06; NPU registers NAN-66, FR-08) is
 a complete RV32I interpreter: every opcode `rtl/control.sv` recognizes
 (R/I/S/B/U/J, all ALU ops, loads/stores with sign/zero extension,
@@ -189,6 +218,13 @@ last validation (NAN-78, gate G4) needs real NPU silicon.
   through actual store/load instructions), plus a real end-to-end
   compile-link-convert-interpret round trip (skipped if no RISC-V
   toolchain is on `PATH`): `pytest software/model/`.
+- `software/programs/nan78_report.S` + `validate_compiled_fpga.py` (NAN-78)
+  and `nan79_demo.S` + `run_digit_demo.py` (NAN-79) — the two
+  compiler-to-FPGA scripts, see their own sections above. Both follow the
+  same shape: a small hand-written driver that calls the compiled
+  `infer()` and reports over UART, and a Python `prepare`/`check` tool
+  that builds the image, confirms `pyref.py` agrees before anything is
+  trusted, and later diffs a real UART capture against that reference.
 
 ## Gotchas
 
@@ -261,3 +297,15 @@ last validation (NAN-78, gate G4) needs real NPU silicon.
   (`riscv64-elf-gcc -print-libgcc-file-name -march=rv32i -mabi=ilp32`), so
   linking it in (alongside `startup.s`, same as any other compiled
   program) is all a consumer of this codegen's output needs to do.
+- **`tb/fpga_top` may not elaborate on every local Icarus Verilog
+  install, regardless of which program is baked in.** On one machine with
+  Icarus 13.0, `make -C tb/fpga_top PROGRAM=<anything>` (including the
+  already-merged `hello` and `nan78` images, not just NAN-79's
+  `nan79_demo`) fails at elaboration on `rtl/uart_rx.sv:62` ("this
+  assignment requires an explicit cast") — a CPU-area RTL/toolchain-version
+  issue, not something a compiler-area change can cause or fix. If this
+  shows up, `pyref.py`'s software-model validation (NAN-77's gate, and
+  `run_digit_demo.py prepare`'s own `pyref` check) is still a complete,
+  independent check that the compiled binary itself is correct; only the
+  RTL-level cross-check needs a working `tb/fpga_top` toolchain or the
+  real board.

@@ -32,7 +32,7 @@ export PYTHONPATH := $(PWD)/../core:$(PROG_DIR):$(PYTHONPATH)
 include $(shell cocotb-config --makefiles)/Makefile.sim
 
 $(SIM_BUILD)/sim.vvp $(SIM_BUILD)/Vtop: $(HEX)
-ifneq ($(PROGRAM),nan78)
+ifeq ($(filter $(PROGRAM),nan78 nan79_demo),)
 $(HEX): FORCE
 	$(MAKE) -C $(PROG_DIR) build/$(PROGRAM).hex
 endif
