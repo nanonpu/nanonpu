@@ -31,9 +31,14 @@ read_xdc [file join $fpga_dir constraints.xdc]
 
 synth_design -top fpga_top -part xc7a35tcpg236-1 \
     -generic "MEM_INIT_FILE=\"$hex\""
-opt_design
-place_design
-route_design
+# Timing-driven directives plus physical optimization: with the NPU in
+# (NAN-70/80) the half-cycle fetch -> data-port path missed 25 MHz by
+# 0.44 ns on default settings (docs/cpu.md).
+opt_design -directive Explore
+place_design -directive ExtraTimingOpt
+phys_opt_design -directive AggressiveExplore
+route_design -directive Explore
+phys_opt_design -directive AggressiveExplore
 
 report_utilization    -file [file join $output_dir utilization.rpt]
 report_timing_summary -file [file join $output_dir timing.rpt]
