@@ -34,7 +34,7 @@ OPCODE_LOAD = 0b0000011
 
 CLK_NS = 10
 UART_BAUD = int(os.environ.get("UART_BAUD", "115200"))      # set by the Makefile
-BIT_NS = 16 * round(100_000_000 / 16 / UART_BAUD) * CLK_NS
+BIT_NS = round(100_000_000 / UART_BAUD) * CLK_NS            # interface_spec §8 bit period
 MAX_CYCLES = 200_000      # every program here finishes in < 30k cycles; a hang fails fast
 
 RV32I_OPCODES = {0b0110111, 0b0010111, 0b1101111, 0b1100111, 0b1100011,

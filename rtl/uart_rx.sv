@@ -18,8 +18,7 @@ module uart_rx #(
     input  logic       data_read_ack
 );
 
-    localparam int DIV          = (CLK_FREQ_HZ + 8 * BAUD_RATE) / (16 * BAUD_RATE);
-    localparam int CLKS_PER_BIT = 16 * DIV;
+    localparam int CLKS_PER_BIT = (CLK_FREQ_HZ + BAUD_RATE / 2) / BAUD_RATE;  // §8
     localparam int CNT_W        = $clog2(CLKS_PER_BIT);
 
     typedef enum logic [1:0] {IDLE, START, DATA, STOP} state_e;

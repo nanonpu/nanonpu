@@ -23,9 +23,16 @@ match `pyref.py`.
 Main memory uses block-RAM (synchronous-read) timing (NAN-85), which is what
 the Basys 3 can actually build. Everything above runs on that timing.
 
-Not done yet:
-- running the core on the board (NAN-60). `fpga_top.sv` is still the
-  standalone blink/UART-echo test.
+`fpga_top.sv` puts the core on the Basys 3 (NAN-60): it divides the
+100 MHz oscillator to a 25 MHz CPU clock, synchronizes reset, and bakes the
+program into block RAM. `tb/fpga_top` simulates that exact design printing
+`hello.c` over UART at 115200 baud.
+
+**On the real board (NAN-60, Vivado 2026.2):** main memory is 16 × RAMB36,
+timing closes at 25 MHz (WNS +0.667 ns), and the design uses about 1.2k LUTs
+(5.6%) and no DSPs. Programmed over USB-JTAG, the Basys 3 prints `hello.c`'s
+111 bytes, identical to the simulation's expected output. `interface_spec.md`
+§9 has the steps.
 
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
@@ -128,6 +135,10 @@ Not done yet:
   `link.ld` places `.text.init` at `RESET_PC`.
 - `software/programs/` — `rv32i_selftest.S`, `hello.c`, and the Makefile
   that turns them into `.hex` images.
+- `rtl/fpga_top.sv` + `tb/fpga_top/` + `fpga/` — the board design and its
+  build. `bash fpga/build.sh [program]` (Vivado) bakes
+  `software/programs/build/<program>.hex` (default `hello`) into the bitstream;
+  `vivado -mode batch -source fpga/program.tcl` loads it onto the board.
 - `software/linker.ld`, `software/startup.s` — match `interface_spec.md`
   §8's address map exactly; if you change the memory map, update both in
   the same commit.
@@ -149,10 +160,27 @@ Not done yet:
   `pc_next` on every rising edge, including those in reset. That's how the
   first instruction is already in `instr_data` the moment reset releases.
   Keep at least one clock edge inside reset (every testbench does).
-- **"Infers block RAM in Vivado" hasn't been checked on a real build yet.**
-  There's no Vivado or Yosys in this WSL setup. The first Vivado synthesis
-  (NAN-60) must confirm the utilization report shows 16 × RAMB36 for
-  `data_mem` and no LUT RAM.
+- **Check the build's `nanonpu:` line every time.** `fpga/build.tcl` prints
+  `RAMB36=16`, meaning `data_mem` is in block RAM (the register file in LUT
+  RAM is expected), and `WNS ≥ 0`, meaning timing closed. The first build had
+  only +0.67 ns of slack at 25 MHz. The worst path gets only half a cycle
+  (20 ns): from the instruction fetched on the rising edge, through decode,
+  the register file and the address adder (22 logic levels), to the data
+  port's write enable on the falling edge. If a later change makes WNS negative,
+  the fix is a slower CPU clock (÷8 = 12.5 MHz keeps 50% duty), not
+  pipelining.
+- **Synth 8-6841 on `mem_reg` is expected.** Vivado doesn't use the RAMB36
+  byte-write enables because each of the 16 RAMs holds a 2-bit slice of the
+  word. A single write enable per RAM still lands in one byte lane, so byte
+  and halfword stores are correct.
+- **XDC files are not full Tcl.** Vivado skips `for` loops in a constraint
+  file with only a critical warning (Designutils 20-1307). That left every
+  LED unplaced and failed DRC UCIO-1 at `write_bitstream`. Write one
+  `set_property` per pin.
+- **The CPU clock is a ÷4 counter, not an MMCM.** It's a plain flop
+  divider so the same RTL simulates in Icarus; Vivado puts it on a global
+  buffer, and the XDC declares it as a generated clock. It must stay an
+  even divide: the core uses both edges.
 - **MMIO is decoded in `mmio.sv`, not in the core.** `mmio.hit` is the one
   place that knows which addresses are I/O. `core.sv` muxes `read_data` on
   it and blocks the `data_mem` write when it's set. The register map (§8) is
@@ -161,14 +189,13 @@ Not done yet:
 - **UART driver rule: poll `tx_busy` before every TXDATA write.** A write
   while busy is dropped silently. `rx_ready` rises mid stop bit, so a "byte
   arrived → echo it" loop that skips the poll loses bytes. The MMIO
-  testbench hit exactly this in its loopback test. The UART's bit period
-  is 16 × the §8 divisor (864 clocks at 100 MHz/115200), shared by
-  `uart_tx.sv` and `uart_rx.sv`.
-- **The UART divisor follows `CLK_FREQ_HZ`, so keep that parameter honest.**
-  `mmio` runs on the CPU clock. When NAN-85 slows that clock, pass the real
-  frequency, or the baud rate is silently wrong. A clock at 100/2 or 100/3
-  MHz keeps the error at +0.47%. 25 MHz gives −3.12%, which is marginal
-  (table in `interface_spec.md` §9).
+  testbench hit exactly this in its loopback test.
+- **The UART bit period is `round(CLK_FREQ_HZ / BAUD_RATE)` clocks, so
+  keep `CLK_FREQ_HZ` honest.** `mmio` runs on the CPU clock, and
+  `fpga_top` passes 25 MHz, giving 217 clocks per bit and +0.006% error.
+  NAN-60 replaced the old "16 × divisor" formula, which gave −3.12% at
+  25 MHz; the 16× bought nothing, because RX counts clocks rather than
+  oversampling. Pass the wrong frequency and the baud rate is silently off.
 - **Sims run in WSL, with Icarus.** Windows has no `make`/`iverilog`. The
   WSL Ubuntu has both, plus cocotb in `~/.cache/rvcourse-venv`. Its
   Verilator (5.020) is too old for cocotb 2 (needs ≥ 5.036), so use

@@ -283,7 +283,7 @@ A model exported for the compiler frontend (FR-13/FR-14) ships as:
 | Prebuilt `riscv32-unknown-elf` GCC toolchain | Assembler/linker for every phase; also the P0/P1 C-program compiler before our own compiler exists |
 | LLVM / `llc` (stock RV32I backend) | Codegen target for our compiler's IR output (P2); never patched |
 | PyTorch | Training/loading the demo model, int8 post-training quantization |
-| Digilent Basys 3 (Artix-7 XC7A35T) + Vivado ML Standard (free) | Real hardware target for every tier past P0's simulation stage |
+| Digilent Basys 3 (Artix-7 XC7A35T) + Vivado with the free Basic Tier license | Real hardware target for every tier past P0's simulation stage |
 | `docs/gpu-ledger.md`-style log (create if any paid compute is used) | Only needed if a cloud GPU is ever rented for training; not expected to be necessary for a model this small |
 
 No paid cloud compute is expected for this project — model training and quantization are small enough to run on a laptop. If that changes, log it the same way the FPGA/board costs would be: one line per session, in a `docs/` ledger, before it happens again.

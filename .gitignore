@@ -28,6 +28,9 @@ tb/arch_test/results/
 *.jou
 *.log
 .Xil/
+fpga/build/
+fpga/clockInfo.txt
+fpga/vivado_featurestore.json
 
 # Secrets / env / licenses
 .env

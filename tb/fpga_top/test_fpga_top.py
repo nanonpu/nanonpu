@@ -1,47 +1,76 @@
-"""Exercise the Basys 3 echo through its serial pins at terminal baud."""
+"""The whole Basys 3 design in simulation (NAN-60) — see interface_spec.md §9.
+
+fpga_top with the real 100 MHz oscillator, the reset button, and the
+GCC-compiled hello.c baked into block RAM through the elf2mem.sh image,
+exactly as the bitstream is built. A Python 8N1 receiver watches
+uart_tx_pin at 115200 baud, as a laptop terminal would, and the printed text
+must equal what hello.c computes (same expectation tb/core checks, and
+tb/core also matches it bit-exactly against pyref.py).
+"""
+
 import cocotb
 from cocotb.clock import Clock
-from cocotb.triggers import FallingEdge, Timer, with_timeout
+from cocotb.triggers import FallingEdge, RisingEdge, Timer, with_timeout
+from cocotb.utils import get_sim_time
 
-TERMINAL_BIT_NS = 8681  # 115200 baud rounded to a whole nanosecond
-FPGA_BIT_NS = 8640  # 16 * 54 cycles at 100 MHz
+from test_core import hello_expected
 
-
-async def send_byte(pin, value):
-    for bit in [0, *((value >> i) & 1 for i in range(8)), 1]:
-        pin.value = bit
-        await Timer(TERMINAL_BIT_NS, units="ns")
+TERMINAL_BIT_NS = 8681          # 115200 baud, as the laptop's USB-UART sees it
 
 
 async def receive_byte(pin):
-    await with_timeout(FallingEdge(pin), 1, "ms")
-    await Timer(FPGA_BIT_NS // 2, units="ns")
-    assert int(pin.value) == 0
+    await FallingEdge(pin)
+    await Timer(TERMINAL_BIT_NS // 2, unit="ns")
+    assert int(pin.value) == 0, "bad start bit"
     value = 0
     for i in range(8):
-        await Timer(FPGA_BIT_NS, units="ns")
+        await Timer(TERMINAL_BIT_NS, unit="ns")
         value |= int(pin.value) << i
-    await Timer(FPGA_BIT_NS, units="ns")
-    assert int(pin.value) == 1
+    await Timer(TERMINAL_BIT_NS, unit="ns")
+    assert int(pin.value) == 1, "bad stop bit"
     return value
 
 
-@cocotb.test()
-async def test_back_to_back_uart_echo(dut):
+async def power_on(dut):
     dut.uart_rx_pin.value = 1
-    dut.rst_btn.value = 1
-    cocotb.start_soon(Clock(dut.clk_ext, 10, units="ns").start())
-    await Timer(100, units="ns")
-    assert int(dut.led.value) == 0
+    dut.rst_btn.value = 1                       # holding the reset button
+    cocotb.start_soon(Clock(dut.clk_ext, 10, unit="ns").start())
+    await Timer(500, unit="ns")
+
+
+@cocotb.test()
+async def test_cpu_clock_and_reset(dut):
+    """clk_cpu is 100 MHz / 4 with a 50% duty cycle; the core stays in reset
+    (led[1] off, UART idle) while the button is held, and runs after release."""
+    await power_on(dut)
+    assert int(dut.led.value) >> 1 & 1 == 0, "core must be in reset while the button is held"
     assert int(dut.uart_tx_pin.value) == 1
+
+    await RisingEdge(dut.clk_cpu)
+    t0 = get_sim_time("ns")
+    await FallingEdge(dut.clk_cpu)
+    t1 = get_sim_time("ns")
+    await RisingEdge(dut.clk_cpu)
+    t2 = get_sim_time("ns")
+    assert (t1 - t0, t2 - t0) == (20, 40), f"clk_cpu high {t1 - t0} ns, period {t2 - t0} ns"
+
     dut.rst_btn.value = 0
-    await Timer(100, units="ns")
+    for _ in range(4):
+        await RisingEdge(dut.clk_cpu)
+    assert int(dut.led.value) >> 1 & 1 == 1, "led[1] should show the core running"
 
-    async def collect_echoes():
-        return [await receive_byte(dut.uart_tx_pin) for _ in payload]
 
-    payload = [0xA5, 0x00, 0xFF]
-    echoes = cocotb.start_soon(collect_echoes())
-    for value in payload:
-        await send_byte(dut.uart_rx_pin, value)
-    assert await echoes == payload
+@cocotb.test()
+async def test_board_prints_hello_over_uart(dut):
+    """Release reset and read hello.c's output off the TX pin at 115200 baud."""
+    expected = hello_expected()
+    await power_on(dut)
+    dut.rst_btn.value = 0
+
+    async def receive_all():
+        return bytes([await receive_byte(dut.uart_tx_pin) for _ in expected])
+
+    got = await with_timeout(cocotb.start_soon(receive_all()), 30, "ms")
+    assert got == expected, f"UART output mismatch:\n got: {got!r}\n exp: {expected!r}"
+    dut._log.info("board printed %d bytes over UART at 115200 baud, matching hello.c",
+                  len(expected))
