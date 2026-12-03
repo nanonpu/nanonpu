@@ -400,7 +400,14 @@ button, and `hello.hex` in block RAM. It reads the program's output off
 `uart_tx_pin` at 115200 baud.
 
 **Board: Digilent Basys 3, AMD/Xilinx Artix-7 XC7A35T-1CPG236C** (NAN-48).
-Toolchain: Vivado ML Standard (free; covers the 35T).
+Toolchain: Vivado 2026.2 with the free, node-locked **Vivado Basic Tier**
+license, which covers the 35T. Without a license, Vivado refuses to start
+(Common 17-3969). Generate one on AMD's licensing site and load it with
+Manage Licenses → Load License.
+
+**First board build (NAN-60):** `RAMB36=16`, WNS +0.667 ns at 25 MHz, about
+1.2k LUTs (5.6%), 0 DSPs. The board's UART output for `hello` matches the
+simulation's 111 expected bytes exactly.
 
 **Build and run on the board:**
 1. In WSL, build the program image: `make -C software/programs`. This
@@ -412,12 +419,14 @@ Toolchain: Vivado ML Standard (free; covers the 35T).
    Expect `RAMB36=16`, meaning main memory landed in block RAM (NAN-85),
    and `WNS ≥ 0`, meaning timing closed at 25 MHz. The full reports are in
    `fpga/build/utilization.rpt` and `fpga/build/timing.rpt`.
-4. Program `fpga/build/fpga_top.bit` over the Basys 3 USB-JTAG connection
-   in Hardware Manager.
-5. Open the board's COM port in a serial terminal at 115200 baud, 8N1,
-   with no flow control.
-6. Press and release the center button. LED1 lights, and the terminal
-   shows `hello.c`'s output, ending in `DONE`.
+4. Open the board's COM port (the FTDI "USB Serial Port") in a serial
+   terminal at 115200 baud, 8N1, with no flow control.
+5. Program the board over USB-JTAG: `vivado -mode batch -source
+   fpga/program.tcl`, or use Hardware Manager with `fpga/build/fpga_top.bit`.
+   The core starts as soon as configuration finishes, and the terminal shows
+   `hello.c`'s output, ending in `DONE`.
+6. To run it again, press and release the center button. LED1 lights while
+   the core is out of reset.
 
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|

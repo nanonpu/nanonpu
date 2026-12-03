@@ -276,10 +276,12 @@ code. See `docs/prd.md` §13 for the full table.
   - a synchronized reset
   - `hello.hex` baked into block RAM through the `elf2mem.sh` image
 
-  `tb/fpga_top` simulates exactly that design and reads `hello.c`'s 111-byte output off the TX pin at 115200 baud. The UART bit period became `round(CLK_FREQ_HZ / BAUD_RATE)`: the old 16× divisor was −3.12% at 25 MHz, the new one is +0.006%. `fpga/build.tcl` builds the bitstream and prints the block-RAM count and timing slack. **Waiting on:** the first real Vivado build and board run (no Vivado on the dev machine); steps in `interface_spec.md` §9.
+  `tb/fpga_top` simulates exactly that design and reads `hello.c`'s 111-byte output off the TX pin at 115200 baud. The UART bit period became `round(CLK_FREQ_HZ / BAUD_RATE)`: the old 16× divisor was −3.12% at 25 MHz, the new one is +0.006%. `fpga/build.tcl` builds the bitstream and prints the block-RAM count and timing slack.
+
+  **On the board (Vivado 2026.2):** 16 × RAMB36, WNS +0.667 ns at 25 MHz, about 1.2k LUTs. The Basys 3's UART output for `hello` matches the simulation's 111 expected bytes exactly. The first build exposed one bug: the LED pins were assigned with a Tcl `for` loop, which XDC doesn't allow, so they're now one line each. `fpga/program.tcl` programs the board in batch mode.
 - **Acceptance:**
   - [x] Integrated core wired into `fpga_top.sv`
-  - [ ] A GCC-compiled C program, loaded via the memory-image flow, runs and prints over UART. ✅ in full-design simulation; ⏳ on the physical board
+  - [x] A GCC-compiled C program, loaded via the memory-image flow, runs and prints over UART, in full-design simulation and on the physical board
 
 #### NAN-61 · Software toolchain: linker.ld + startup.s + ELF to memory-image flow
 - **Owner:** Sharib · **P0** (Highest) · Size M · Labels: `area-tool` · Blocked by: none · Blocks: NAN-60 · PRD §5 FR-05, §8.2
@@ -314,7 +316,7 @@ code. See `docs/prd.md` §13 for the full table.
 
   The CPU clock generation in `fpga_top` moved to NAN-60, where the core goes into `fpga_top`.
 - **Acceptance:**
-  - [ ] `data_mem.sv` uses sync-read dual-port timing ✅ and infers BRAM in Vivado (no LUT-RAM fallback). ⏳ Not yet confirmed: no Vivado on the dev machine. Check the utilization report in NAN-60's first synthesis.
+  - [x] `data_mem.sv` uses sync-read dual-port timing and infers BRAM in Vivado (no LUT-RAM fallback). Confirmed in NAN-60's first build: 16 × RAMB36.
   - [x] `pc_fetch.sv` exposes `pc_next`, and its testbench covers it
   - [x] `tb/data_mem` updated and passing
   - [x] `docs/interface_spec.md` §5/§7 and `docs/cpu.md` match what was built
