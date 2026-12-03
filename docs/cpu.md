@@ -34,6 +34,15 @@ timing closes at 25 MHz (WNS +0.667 ns), and the design uses about 1.2k LUTs
 111 bytes, identical to the simulation's expected output. `interface_spec.md`
 §9 has the steps.
 
+**7-segment display (NAN-80):** a DISPLAY register at `0x1000_3000`
+(`[15:0]` four hex digits, `[19:16]` per-digit enables, written with `sw`)
+drives `seg7.sv`, which scans the Basys 3's four common-anode digits
+(active-low `seg`/`dp`/`an`) at about 190 Hz per digit from the 25 MHz
+clock. With the NPU and display in, the build is about 8.2k LUTs and closes
+25 MHz at WNS +0.049 ns, but only with the timing-driven directives in
+`fpga/build.tcl` (Explore / ExtraTimingOpt / AggressiveExplore
+`phys_opt_design`); default settings missed by 0.443 ns.
+
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
 - **Single-cycle, no pipeline, no hazards.** `regfile.sv` has no
@@ -166,9 +175,10 @@ timing closes at 25 MHz (WNS +0.667 ns), and the design uses about 1.2k LUTs
   only +0.67 ns of slack at 25 MHz. The worst path gets only half a cycle
   (20 ns): from the instruction fetched on the rising edge, through decode,
   the register file and the address adder (22 logic levels), to the data
-  port's write enable on the falling edge. If a later change makes WNS negative,
-  the fix is a slower CPU clock (÷8 = 12.5 MHz keeps 50% duty), not
-  pipelining.
+  port's write enable on the falling edge. With the NPU in (NAN-80) that
+  path needs `build.tcl`'s timing-driven directives to close, and slack is
+  down to +0.049 ns. If a later change makes WNS negative, the fix is a
+  slower CPU clock (÷8 = 12.5 MHz keeps 50% duty), not pipelining.
 - **Synth 8-6841 on `mem_reg` is expected.** Vivado doesn't use the RAMB36
   byte-write enables because each of the 16 RAMs holds a 2-bit slice of the
   word. A single write enable per RAM still lands in one byte lane, so byte

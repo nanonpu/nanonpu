@@ -22,7 +22,7 @@ if {![file exists $hex]} {
 
 # Package first: every module imports nanonpu_pkg.
 set sources {nanonpu_pkg alu regfile decoder control pc_fetch branch_unit
-             data_mem uart_tx uart_rx mmio mem_arbiter core fpga_top}
+             data_mem uart_tx uart_rx mmio mem_arbiter core seg7 fpga_top}
 set files {}
 foreach s $sources { lappend files [file join $rtl_dir "$s.sv"] }
 lappend files [file join $repo_dir npu rtl npu.sv]
@@ -31,9 +31,14 @@ read_xdc [file join $fpga_dir constraints.xdc]
 
 synth_design -top fpga_top -part xc7a35tcpg236-1 \
     -generic "MEM_INIT_FILE=\"$hex\""
-opt_design
-place_design
-route_design
+# Timing-driven directives plus physical optimization: with the NPU in
+# (NAN-70/80) the half-cycle fetch -> data-port path missed 25 MHz by
+# 0.44 ns on default settings (docs/cpu.md).
+opt_design -directive Explore
+place_design -directive ExtraTimingOpt
+phys_opt_design -directive AggressiveExplore
+route_design -directive Explore
+phys_opt_design -directive AggressiveExplore
 
 report_utilization    -file [file join $output_dir utilization.rpt]
 report_timing_summary -file [file join $output_dir timing.rpt]

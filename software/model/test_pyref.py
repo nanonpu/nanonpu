@@ -156,6 +156,22 @@ def test_illegal_encoding_is_a_nop():
 # ---------------------------------------------------------------------------
 
 
+def test_display_register():
+    """NAN-80: DISPLAY keeps [19:0] of a store, reads back, logs writes."""
+    lui_x1 = u_type(0b0110111, 1, 0x10003)          # x1 = 0x1000_3000
+    li_x2 = u_type(0b0110111, 2, 0xFFFF1)           # x2 = 0xFFFF_1000
+    addi_x2 = i_type(0b0010011, 2, 0b000, 2, 0x234) # x2 = 0xFFFF_1234
+    sw = s_type(0b0100011, 0b010, 1, 2, 0)          # DISPLAY = x2
+    lw = i_type(0b0000011, 3, 0b010, 1, 0)          # x3 = DISPLAY
+    s = new_state([lui_x1, li_x2, addi_x2, sw, lw])
+    assert s.display == 0
+    for _ in range(5):
+        pyref.step(s)
+    assert s.display == 0xF1234
+    assert s.regs[3] == 0xF1234
+    assert s.display_log == [0xF1234]
+
+
 def test_store_then_load_word():
     state = new_state(
         [

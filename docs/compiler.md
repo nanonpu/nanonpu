@@ -165,6 +165,38 @@ now the NPU-offload codegen (NAN-76) all validate against `pyref.py`'s
 simulated NPU register model (NAN-66) rather than real RTL — only the very
 last validation (NAN-78, gate G4) needs real NPU silicon.
 
+### NAN-80 draw-a-digit demo and benchmark (`prd.md` FR-21)
+
+`software/programs/build_nan80.py build` compiles the exported model twice
+with this compiler: `MODE_CPU_NPU` as `infer_npu` and `MODE_CPU_ONLY` as
+`infer_cpu`. Each IR's `@g_*` globals are renamed (`@g_npu_*`, `@g_cpu_*`)
+so both link into one image. It also generates `pixel_lut` (byte 0..255 →
+int8 input, the same float32 `p/255` quantization as `quantize.py`) and
+links both with `nan80_draw.c` into `build/nan80_draw.{elf,bin,hex}`.
+
+`nan80_draw.c` prints `READY`, then loops: it waits for `D` plus 784 pixel
+bytes over UART (1 s timeout per byte), runs both builds, timing each with
+the §8.2 cycle counter, writes the digit to the DISPLAY register, and
+replies `DIGIT=<d> NPU=<cycles> CPU=<cycles>`. It replies `MISMATCH` if the
+two builds disagree. `draw_digit.py` is the PC side: a tkinter canvas,
+MNIST-style preprocessing (crop, scale to 20 px, center by mass in 28×28),
+and pyserial.
+
+`build_nan80.py verify` runs the image on `pyref.py` with six drawings (three
+drawn shapes, blank, all-255, noise) and checks every reply and DISPLAY write
+against an integer NumPy reference of the compiled model.
+`make -C tb/fpga_top PROGRAM=nan80_draw` runs one drawing on the RTL.
+
+**Results:**
+- pyref: 6/6 match the reference.
+- RTL (`tb/fpga_top`): digit 1, NPU 16,915 cycles, CPU-only 1,361,684.
+- Real Basys 3: 6/6 match, with the same cycle counts as the RTL.
+- **Speedup: 80.5×** (about 0.68 ms vs 54.5 ms at 25 MHz).
+
+The CPU-only count equals pyref's instruction count, since the core is
+single-cycle. pyref's NPU model finishes instantly, so its NPU counts
+(about 975) aren't the benchmark; the RTL and board counts are.
+
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
 - **Develop against `pyref.py`'s simulated NPU, not real RTL.** This is

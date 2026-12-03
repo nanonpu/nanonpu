@@ -139,7 +139,7 @@ Ownership below is each FR's primary; it is deliberately mixed across areas so t
 | FR-18 | The compiler's generated assembly/binary is validated against `pyref.py` (FR-08's simulator) before it is trusted on real FPGA hardware. | P2 | COMP | Sharib |
 | FR-19 | The compiler's NPU-offload binary (FR-16), already validated against the simulator, is re-validated against real NPU RTL on the FPGA once FR-10/FR-11 are on hardware. **The one place compiler work actually waits on NPU hardware — see G4 in §7.2.** | P2 | COMP | Shorya (secondary) |
 | FR-20 | End-to-end demo: a PyTorch digit classifier, exported, compiled, and run on the FPGA, prints the correct predicted digit over UART for a held-out test image. | P2 | DEMO | Sharib |
-| FR-21 | The demo reports a CPU-only vs. CPU+NPU cycle count for the same inference, read from the §8.2 cycle counter, as the project's headline number. | P2 | DEMO | Shorya |
+| FR-21 | The demo reports a CPU-only vs. CPU+NPU cycle count for the same inference, read from the §8.2 cycle counter, as the project's headline number. Delivered (NAN-80) as a draw-a-digit demo: a PC app sends a drawn digit over UART, the board classifies it both ways and shows it on the 7-segment display (80.5× on the board). | P2 | DEMO | Shorya |
 | FR-22 | `README.md`, this PRD, and `interface_spec.md` stay accurate and in sync with the shipped code at every phase boundary — each phase's close-out commit updates the docs in the same PR, written by that phase's lead (CPU: Sarvesh, NPU: Shorya, Compiler: Sharib). | P0–P2 | DEMO | rotating by phase |
 | FR-23 (P3) | A robot policy (or an NPU weight-update step) runs through the same compiler and NPU path as FR-20, in a simulator loop. | P3 | DEMO | unassigned (backlog) |
 

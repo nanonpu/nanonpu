@@ -268,6 +268,7 @@ Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
 | UART          | `MMIO_UART_BASE` = `0x1000_0000`     | `MMIO_UART_SIZE` = 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000`| `MMIO_CYCLE_CNT_SIZE` = 8 B |
 | NPU registers (NAN-64) | `MMIO_NPU_BASE` = `0x1000_2000` | `MMIO_NPU_SIZE` = 32 B |
+| 7-segment display (NAN-80) | `MMIO_DISPLAY_BASE` = `0x1000_3000` | `MMIO_DISPLAY_SIZE` = 4 B |
 
 Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
 assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
@@ -278,13 +279,14 @@ assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
 |------------|-----|-------|-------------|
 | clk, rst_n | in  | 1     | clock, active-low reset |
 | addr       | in  | 32    | byte address of the load/store |
-| write_data | in  | 32    | store data (only `[7:0]` is used, by TXDATA) |
+| write_data | in  | 32    | store data (`[7:0]` for TXDATA, `[19:0]` for DISPLAY) |
 | mem_read   | in  | 1     | load this cycle |
 | mem_write  | in  | 1     | store this cycle |
 | read_data  | out | 32    | register value for `addr`; 0 if `addr` isn't MMIO |
-| hit        | out | 1     | `addr` is in the UART or cycle-counter window |
+| hit        | out | 1     | `addr` is in the UART, cycle-counter, display or (if enabled) NPU window |
 | uart_tx    | out | 1     | serial out, to `fpga_top.uart_tx_pin` (§9) |
 | uart_rx    | in  | 1     | serial in, from `fpga_top.uart_rx_pin` (§9) |
+| display    | out | 20    | the DISPLAY register, to `fpga_top`'s 7-segment driver (§9) |
 
 `read_data` and `hit` are combinational from `addr`. Side effects (sending a
 byte, clearing `rx_ready`) happen on the rising edge that ends the
@@ -303,8 +305,11 @@ Registers are word-aligned; `addr[1:0]` is ignored, so use `lw`/`sw` (an
 | `0x1000_000C` | — | — | reserved, reads 0 |
 | `0x1000_1000` | CYCLE_LO | R | `cycle_count[31:0]` |
 | `0x1000_1004` | CYCLE_HI | R | `cycle_count[63:32]` |
+| `0x1000_3000` | DISPLAY | R/W | `[15:0]`: four hex digits, digit *i* in `[4i+3:4i]` (digit 0 is the rightmost). `[19:16]`: digit *i* lit when bit `16+i` is 1. `[31:20]` read 0. Reset 0 (all dark). Write it with `sw` |
 
-Writes to STATUS, RXDATA and the counter are ignored.
+Writes to STATUS, RXDATA and the counter are ignored. DISPLAY (NAN-80)
+takes the whole store word, so set it with `sw`; an `sb`/`sh` would write
+whatever the core drives on the other byte lanes.
 
 UART: 115200 8N1, LSB first. One bit = `round(CLK_FREQ_HZ / BAUD_RATE)`
 clocks: 217 at the 25 MHz CPU clock (115,207 baud, +0.006%), or 868 at
@@ -380,6 +385,9 @@ Write START, poll for DONE or ERROR, and on DONE load the word at
 | uart_tx_pin | out | 1     | UART TX to USB-serial bridge         |
 | uart_rx_pin | in  | 1     | UART RX from USB-serial bridge       |
 | led         | out | 16    | status LEDs, `led[i]` = board LED *i* |
+| seg         | out | 7     | 7-segment cathodes a–g (`seg[0]` = a), active low (NAN-80) |
+| dp          | out | 1     | decimal point, active low; always off |
+| an          | out | 4     | digit anodes, active low; `an[0]` = rightmost digit |
 
 Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 (passed to `core`, §11).
@@ -399,6 +407,10 @@ Parameter: `MEM_INIT_FILE`, the program image baked into block RAM
 - **LEDs:** `led[0]` blinks at about 1.49 Hz from the 100 MHz oscillator
   (the board clock is alive); `led[1]` is on while the core is out of reset;
   the rest are off.
+- **7-segment display (NAN-80):** `seg7` shows the core's DISPLAY
+  register (§8) as hex digits, scanning one digit at a time
+  (`SCAN_BITS` = 17, about 190 Hz per digit at 25 MHz). Pins are in
+  `fpga/constraints.xdc`.
 
 `tb/fpga_top` simulates the 100 MHz board clock, reset button, CPU, NPU
 and shared RAM. It samples `uart_tx_pin` at 115200 baud. Select `hello`
@@ -414,6 +426,10 @@ Manage Licenses → Load License.
 **First board build (NAN-60):** `RAMB36=16`, WNS +0.667 ns at 25 MHz, about
 1.2k LUTs (5.6%), 0 DSPs. The board's UART output for `hello` matches the
 simulation's 111 expected bytes exactly.
+
+**With the NPU and display (NAN-80):** about 8.2k LUTs, WNS +0.049 ns at
+25 MHz. This needs `build.tcl`'s timing-driven directives (default settings
+gave −0.443 ns on the half-cycle fetch → data-port path).
 
 **Build and run on the board:**
 1. In WSL, build the program image: `make -C software/programs`. This
@@ -433,6 +449,15 @@ simulation's 111 expected bytes exactly.
    `hello.c`'s output, ending in `DONE`.
 6. To run it again, press and release the center button. LED1 lights while
    the core is out of reset.
+
+**Draw-a-digit demo (NAN-80):** build `nan80_draw` in WSL with
+`python3 software/programs/build_nan80.py build`, check it on pyref with
+`… verify`, then `bash fpga/build.sh nan80_draw` and program the board.
+On the PC, run `python software/programs/draw_digit.py --port COM3` (the
+board's serial port), draw a digit, and release the mouse. The board
+classifies it with the NPU and on the CPU alone, shows the digit on the
+rightmost 7-segment digit, and replies with both cycle counts. See
+[`compiler.md`](compiler.md#nan-80-draw-a-digit-demo-and-benchmark).
 
 | Resource | Basys 3 | nanonpu needs | Check |
 |---|---|---|---|

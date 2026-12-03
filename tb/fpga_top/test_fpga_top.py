@@ -128,3 +128,55 @@ async def test_board_runs_digit_classifier_demo(dut):
 
     got = await with_timeout(capture(), 30, "ms")
     assert got == expected, f"UART mismatch: expected {expected!r}, received {got!r}"
+
+
+async def send_byte(pin, value):
+    """Drive one 8N1 frame onto the board's RX pin, as the laptop would."""
+    for level in [0] + [(value >> i) & 1 for i in range(8)] + [1]:
+        pin.value = level
+        await Timer(TERMINAL_BIT_NS, "ns")
+
+
+async def receive_line(pin, timeout_ms):
+    line = bytearray()
+    while not line.endswith(b"\n"):
+        line.append(await with_timeout(receive_byte(pin), timeout_ms, "ms"))
+    return line.decode("ascii")
+
+
+# 7-segment cathodes {g..a}, active-low, for digits 0-9 (see tb/seg7).
+SEG_DIGITS = [0x40, 0x79, 0x24, 0x30, 0x19, 0x12, 0x02, 0x78, 0x00, 0x10]
+
+
+@cocotb.test(skip=PROGRAM != "nan80_draw")
+async def test_board_recognizes_a_drawing(dut):
+    """NAN-80: send a drawing over the RX pin, the way draw_digit.py does;
+    the real CPU+NPU RTL must reply with the reference digit (the same one
+    build_nan80.py's verify checked bit-exactly on pyref.py), report both
+    cycle counts, and light that digit on the 7-segment display."""
+    from build_nan80 import BUILD
+
+    frame = (BUILD / "nan80_draw.stimulus.bin").read_bytes()
+    want = int((BUILD / "nan80_draw.expected.txt").read_text())
+    await power_on(dut)
+    dut.uart_rx_pin.value = 1
+    dut.rst_btn.value = 0
+    assert await receive_line(dut.uart_tx_pin, 5) == "READY\n"
+    assert int(dut.an.value) == 0xF, "display should be dark before the first digit"
+
+    for b in frame:
+        await send_byte(dut.uart_rx_pin, b)
+    reply = await receive_line(dut.uart_tx_pin, 200)
+    fields = dict(f.split("=") for f in reply.split())
+    assert int(fields["DIGIT"]) == want, f"board replied {reply!r}, reference digit {want}"
+    npu, cpu = int(fields["NPU"]), int(fields["CPU"])
+    assert 0 < npu < cpu, f"expected CPU+NPU faster: {reply!r}"
+
+    lit = set()
+    for _ in range(2 ** 17 + 8):                # one full scan of the display
+        await RisingEdge(dut.clk_cpu)
+        if int(dut.an.value) != 0xF:
+            lit.add((int(dut.an.value), int(dut.seg.value)))
+    assert lit == {(0b1110, SEG_DIGITS[want])}, f"display showed {lit}"
+    dut._log.info("RTL: digit %d, CPU+NPU %d cycles, CPU-only %d cycles, %.1fx speedup",
+                  want, npu, cpu, cpu / npu)

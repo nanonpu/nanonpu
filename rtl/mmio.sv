@@ -1,4 +1,5 @@
-// Memory-mapped I/O: UART, cycle counter, and optional NPU register bridge.
+// Memory-mapped I/O: UART, cycle counter, 7-segment DISPLAY register, and
+// optional NPU register bridge.
 // See docs/interface_spec.md
 // §8 for the address map and register layout; the bases and sizes come from
 // nanonpu_pkg.sv. `hit` tells the core this access belongs to MMIO, not main
@@ -25,6 +26,7 @@ module mmio #(
     output logic        hit,
     output logic        uart_tx,
     input  logic        uart_rx,
+    output logic [19:0] display,      // DISPLAY register, to fpga_top's 7-segment driver
     output logic [4:0]  npu_reg_offset,
     output logic        npu_reg_write,
     input  logic [31:0] npu_reg_rdata
@@ -37,16 +39,18 @@ module mmio #(
     localparam logic       CYCLE_LO    = 1'b0; // +0x0  R: cycle_count[31:0]
     localparam logic       CYCLE_HI    = 1'b1; // +0x4  R: cycle_count[63:32]
 
-    logic [31:0] uart_off, cycle_off, npu_off;
-    logic        uart_sel, cycle_sel, npu_sel;
+    logic [31:0] uart_off, cycle_off, npu_off, disp_off;
+    logic        uart_sel, cycle_sel, npu_sel, disp_sel;
 
     assign uart_off  = addr - MMIO_UART_BASE;
     assign cycle_off = addr - MMIO_CYCLE_CNT_BASE;
     assign npu_off   = addr - MMIO_NPU_BASE;
+    assign disp_off  = addr - MMIO_DISPLAY_BASE;
     assign uart_sel  = (uart_off  < MMIO_UART_SIZE);
     assign cycle_sel = (cycle_off < MMIO_CYCLE_CNT_SIZE);
     assign npu_sel   = ENABLE_NPU && (npu_off < MMIO_NPU_SIZE);
-    assign hit       = uart_sel || cycle_sel || npu_sel;
+    assign disp_sel  = (disp_off < MMIO_DISPLAY_SIZE);
+    assign hit       = uart_sel || cycle_sel || npu_sel || disp_sel;
     assign npu_reg_offset = npu_off[4:0];
     assign npu_reg_write  = npu_sel && mem_write && (addr[1:0] == 2'b00);
 
@@ -55,6 +59,12 @@ module mmio #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) cycle_count <= '0;
         else        cycle_count <= cycle_count + 64'd1;
+    end
+
+    // DISPLAY: [15:0] four hex digits, [19:16] per-digit enable (NAN-80).
+    always_ff @(posedge clk or negedge rst_n) begin
+        if (!rst_n)                     display <= '0;
+        else if (mem_write && disp_sel) display <= write_data[19:0];
     end
 
     logic       tx_start, tx_busy;
@@ -90,6 +100,8 @@ module mmio #(
                 UART_RXDATA: read_data = {24'b0, rx_data};
                 default:     read_data = '0;
             endcase
+        end else if (disp_sel) begin
+            read_data = {12'b0, display};
         end else if (cycle_sel) begin
             read_data = (cycle_off[2] == CYCLE_HI) ? cycle_count[63:32] : cycle_count[31:0];
         end else if (npu_sel && (addr[1:0] == 2'b00)) begin

@@ -15,7 +15,7 @@ VERILOG_SOURCES = $(RTL)/nanonpu_pkg.sv $(RTL)/alu.sv $(RTL)/regfile.sv \
                   $(RTL)/decoder.sv $(RTL)/control.sv $(RTL)/pc_fetch.sv \
                   $(RTL)/branch_unit.sv $(RTL)/data_mem.sv $(RTL)/uart_tx.sv \
                   $(RTL)/uart_rx.sv $(RTL)/mmio.sv $(RTL)/mem_arbiter.sv $(RTL)/core.sv \
-                  $(RTL)/../npu/rtl/npu.sv $(RTL)/fpga_top.sv
+                  $(RTL)/../npu/rtl/npu.sv $(RTL)/seg7.sv $(RTL)/fpga_top.sv
 TOPLEVEL = fpga_top
 MODULE   = test_fpga_top
 SIM_BUILD = sim_build/$(PROGRAM)

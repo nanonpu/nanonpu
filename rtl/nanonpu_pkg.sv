@@ -88,6 +88,8 @@ package nanonpu_pkg;
     localparam logic [31:0] MMIO_CYCLE_CNT_SIZE  = 32'h0000_0008;
     localparam logic [31:0] MMIO_NPU_BASE        = 32'h1000_2000; // NAN-64 register block
     localparam logic [31:0] MMIO_NPU_SIZE        = 32'h0000_0020; // 8 word registers
+    localparam logic [31:0] MMIO_DISPLAY_BASE    = 32'h1000_3000; // NAN-80 7-segment display
+    localparam logic [31:0] MMIO_DISPLAY_SIZE    = 32'h0000_0004; // 1 word register
 
     localparam logic [31:0] RESET_PC             = 32'h0000_0000;
 

@@ -24,6 +24,7 @@ module core #(
     input  logic        rst_n,
     output logic        uart_tx,
     input  logic        uart_rx,
+    output logic [19:0] display,        // MMIO DISPLAY register (NAN-80)
 
     // NPU memory port (NAN-69): the NPU shares data_mem through mem_arbiter.
     // Tie npu_mem_valid low when no NPU is attached.
@@ -205,7 +206,8 @@ module core #(
         .npu_reg_write  (npu_store),
         .npu_reg_rdata  (npu_reg_rdata),
         .uart_tx    (uart_tx),
-        .uart_rx    (uart_rx)
+        .uart_rx    (uart_rx),
+        .display    (display)
     );
 
     // Writeback: pc+4 for jal/jalr (the link address), the loaded value for

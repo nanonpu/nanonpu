@@ -459,8 +459,10 @@ code. See `docs/prd.md` §13 for the full table.
 #### NAN-80 · Cycle-count benchmark: CPU-only vs. CPU+NPU speedup
 - **Owner:** Shorya · **P2** (Medium) · Size S · Labels: `area-demo` · Blocked by: NAN-79, NAN-70 · Blocks: none · PRD §5 FR-21, NFR-05
 - **Acceptance:**
-  - [ ] CPU-only and CPU+NPU cycle counts both captured from the same inference
-  - [ ] CPU+NPU is measurably faster, using the §8.2 cycle counter
+  - [x] CPU-only and CPU+NPU cycle counts both captured from the same inference
+  - [x] CPU+NPU is measurably faster, using the §8.2 cycle counter
+- **Expanded scope (done by Sarvesh):** a draw-a-digit demo. `draw_digit.py` on the PC sends a drawing over UART, `nan80_draw` classifies it with both the CPU+NPU and CPU-only builds, and the digit appears on the 7-segment display through a new DISPLAY register (`0x1000_3000`, `seg7.sv`).
+- **Result:** on the real Basys 3, 6/6 test drawings match the integer reference. NPU 16,915 vs CPU-only 1,361,684 cycles for the same inference, an **80.5×** speedup, identical to the RTL simulation. Timing closes at 25 MHz (WNS +0.049 ns) with timing-driven directives in `fpga/build.tcl`. Details in `compiler.md`.
 
 #### NAN-81 · CPU-phase docs sync
 - **Owner:** Sarvesh · **P0** (Highest) · Size S · Labels: `area-demo` · Blocked by: NAN-60 · Blocks: none · PRD §5 FR-22
