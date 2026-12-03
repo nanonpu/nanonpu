@@ -172,9 +172,10 @@ async def test_alu_directed(dut):
         await drive(dut, op, a, b)
         # Compute what the answer should be, independently, in Python.
         exp = expected(op, a, b)
-        # Read the DUT's actual output. ".value.integer" converts cocotb's
-        # internal signal representation to a plain Python int.
-        got = dut.result.value.integer
+        # Read the DUT's actual output. int(...) converts cocotb's signal
+        # value to a plain Python int (cocotb 2 dropped ".integer" on 1-bit
+        # signals, so use int() everywhere).
+        got = int(dut.result.value)
         # "assert" raises an error (failing the test) if the condition is
         # false. The f-string after the comma is only built and shown
         # when the assertion actually fails, to explain what went wrong.
@@ -183,7 +184,7 @@ async def test_alu_directed(dut):
         )
         # Also check the `zero` flag matches: it should be 1 exactly when
         # the result is 0, and 0 otherwise.
-        assert dut.zero.value.integer == (1 if exp == 0 else 0)
+        assert int(dut.zero.value) == (1 if exp == 0 else 0)
 
 
 @cocotb.test()
@@ -203,8 +204,8 @@ async def test_alu_random(dut):
         # read actual, compare.
         await drive(dut, op, a, b)
         exp = expected(op, a, b)
-        got = dut.result.value.integer
+        got = int(dut.result.value)
         assert got == exp, (
             f"{OP_NAMES[op]}(a={a:#x}, b={b:#x}) = {got:#x}, expected {exp:#x}"
         )
-        assert dut.zero.value.integer == (1 if exp == 0 else 0)
+        assert int(dut.zero.value) == (1 if exp == 0 else 0)

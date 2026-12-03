@@ -38,17 +38,21 @@ async def reset(dut):
 async def test_reset_holds_reset_pc(dut):
     """While rst_n is low, pc stays at RESET_PC (0) across more than one
     clock edge, not just the first after reset asserts."""
+    # This test runs first. Under cocotb 2 + Icarus, writes made at time 0
+    # are dropped (rst_n stayed Z and pc X), so let 1 ns pass first.
+    await Timer(1, unit="ns")
     cocotb.start_soon(Clock(dut.clk, 10, units="ns").start())
     dut.rst_n.value = Immediate(0)
     dut.branch_taken.value = Immediate(0)
     dut.jump_taken.value = Immediate(0)
     dut.branch_target.value = Immediate(0)
     dut.jump_target.value = Immediate(0)
-    await RisingEdge(dut.clk)
-    await RisingEdge(dut.clk)
-    assert dut.pc.value.integer == 0
-    await RisingEdge(dut.clk)
-    assert dut.pc.value.integer == 0
+    # Sample after each edge settles (settle(), below): right at RisingEdge,
+    # pc still shows the value from before that edge.
+    for _ in range(3):
+        await RisingEdge(dut.clk)
+        await settle()
+        assert dut.pc.value.integer == 0
 
 
 @cocotb.test()

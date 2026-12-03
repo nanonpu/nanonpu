@@ -321,6 +321,15 @@ code. See `docs/prd.md` §13 for the full table.
   - [x] `tb/data_mem` updated and passing
   - [x] `docs/interface_spec.md` §5/§7 and `docs/cpu.md` match what was built
 
+#### NAN-86 · Fix alu and pc_fetch cocotb testbenches failing under cocotb 2
+- **Owner:** Sarvesh · Labels: `area-cpu` · Blocked by: none (found in NAN-57)
+- Two standalone testbenches failed under cocotb 2 (Icarus 12). The RTL was fine: both modules work inside `tb/core`.
+- **Result:** both were test bugs. `tb/alu` read 1-bit `zero` with `.value.integer`, which cocotb 2 removed; it now uses `int(...)`. `tb/pc_fetch`'s `test_reset_holds_reset_pc` runs first and drove its inputs at simulation time 0, where cocotb 2 + Icarus drop writes, so `rst_n` stayed `Z` and `pc` X. It now waits 1 ns first and samples after each edge settles. Both gotchas are in `docs/cpu.md`.
+- **Acceptance:**
+  - [x] `tb/alu` passes under cocotb 2 (2/2)
+  - [x] `tb/pc_fetch` passes under cocotb 2 (10/10)
+  - [x] Every `tb/*` passes with `SIM=icarus make` (0 failures; `core` also passes with `PROGRAM=hello`)
+
 ### EP-NPU · NPU — [NAN-45](https://sharibmasum.atlassian.net/browse/NAN-45)
 
 #### NAN-64 · Design & lock NPU register interface contract (§7.3)
