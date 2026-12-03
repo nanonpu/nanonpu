@@ -53,6 +53,8 @@ MMIO_CYCLE_CNT_BASE = 0x1000_1000
 MMIO_CYCLE_CNT_SIZE = 0x0000_0008
 MMIO_NPU_BASE = 0x1000_2000
 MMIO_NPU_SIZE = 0x0000_0020
+MMIO_DISPLAY_BASE = 0x1000_3000  # NAN-80 7-segment DISPLAY register
+MMIO_DISPLAY_SIZE = 0x0000_0004
 
 # NPU register offsets within MMIO_NPU_BASE (interface_spec.md §8, "NPU
 # registers" — proposed in NAN-64).
@@ -173,6 +175,11 @@ class CpuState:
     uart_tx_log: bytearray = field(default_factory=bytearray)
     uart_rx_queue: list = field(default_factory=list)
 
+    # DISPLAY register (NAN-80): [15:0] four hex digits, [19:16] enables.
+    # display_log records every value written, in order.
+    display: int = 0
+    display_log: list = field(default_factory=list)
+
     # NPU config registers (R/W) and status bits (interface_spec.md §8).
     npu_src_a_addr: int = 0
     npu_src_b_addr: int = 0
@@ -205,6 +212,8 @@ class CpuState:
             return self._load_cycle_cnt(addr)
         if MMIO_NPU_BASE <= addr < MMIO_NPU_BASE + MMIO_NPU_SIZE:
             return self._load_npu(addr)
+        if MMIO_DISPLAY_BASE <= addr < MMIO_DISPLAY_BASE + MMIO_DISPLAY_SIZE:
+            return self.display
         raise ValueError(f"load from unmapped address {addr:#010x}")
 
     def store(self, addr: int, funct3: int, value: int) -> None:
@@ -220,6 +229,10 @@ class CpuState:
             return  # writes to the counter are ignored (interface_spec.md §8)
         if MMIO_NPU_BASE <= addr < MMIO_NPU_BASE + MMIO_NPU_SIZE:
             self._store_npu(addr, value)
+            return
+        if MMIO_DISPLAY_BASE <= addr < MMIO_DISPLAY_BASE + MMIO_DISPLAY_SIZE:
+            self.display = value & 0xF_FFFF  # the whole store word, [19:0] kept
+            self.display_log.append(self.display)
             return
         raise ValueError(f"store to unmapped address {addr:#010x}")
 
