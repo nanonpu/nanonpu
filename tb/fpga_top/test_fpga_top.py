@@ -108,3 +108,23 @@ async def test_board_runs_compiler_offload(dut):
 
     got = await with_timeout(capture(), 30, "ms")
     assert got == expected, f"UART mismatch: expected {expected.hex()}, received {got.hex()}"
+
+
+@cocotb.test(skip=PROGRAM != "nan79_demo")
+async def test_board_runs_digit_classifier_demo(dut):
+    """NAN-79, docs/prd.md FR-20: the compiled digit classifier (CPU+NPU
+    offload build) prints the predicted digit for a held-out MNIST test
+    image, exactly as run_digit_demo.py's `prepare` already checked against
+    pyref.py -- this is the same image, running against the real NPU/CPU
+    RTL in fpga_top instead of pyref's software model."""
+    from run_digit_demo import BUILD
+
+    expected = (BUILD / "nan79_demo.expected.txt").read_bytes()
+    await power_on(dut)
+    dut.rst_btn.value = 0
+
+    async def capture():
+        return bytes([await receive_byte(dut.uart_tx_pin) for _ in expected])
+
+    got = await with_timeout(capture(), 30, "ms")
+    assert got == expected, f"UART mismatch: expected {expected!r}, received {got!r}"
