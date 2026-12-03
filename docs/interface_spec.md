@@ -268,6 +268,7 @@ Address map (also in `nanonpu_pkg.sv` — keep `software/linker.ld` and
 | UART          | `MMIO_UART_BASE` = `0x1000_0000`     | `MMIO_UART_SIZE` = 16 B |
 | Cycle counter | `MMIO_CYCLE_CNT_BASE` = `0x1000_1000`| `MMIO_CYCLE_CNT_SIZE` = 8 B |
 | NPU registers (NAN-64) | `MMIO_NPU_BASE` = `0x1000_2000` | `MMIO_NPU_SIZE` = 32 B |
+| 7-segment display (NAN-80) | `MMIO_DISPLAY_BASE` = `0x1000_3000` | `MMIO_DISPLAY_SIZE` = 4 B |
 
 Main memory size matches `software/linker.ld`'s existing 64 KiB RAM
 assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
@@ -278,13 +279,14 @@ assumption and `rtl/data_mem.sv`'s `DEPTH_WORDS = 16384` default.
 |------------|-----|-------|-------------|
 | clk, rst_n | in  | 1     | clock, active-low reset |
 | addr       | in  | 32    | byte address of the load/store |
-| write_data | in  | 32    | store data (only `[7:0]` is used, by TXDATA) |
+| write_data | in  | 32    | store data (`[7:0]` for TXDATA, `[19:0]` for DISPLAY) |
 | mem_read   | in  | 1     | load this cycle |
 | mem_write  | in  | 1     | store this cycle |
 | read_data  | out | 32    | register value for `addr`; 0 if `addr` isn't MMIO |
-| hit        | out | 1     | `addr` is in the UART or cycle-counter window |
+| hit        | out | 1     | `addr` is in the UART, cycle-counter, display or (if enabled) NPU window |
 | uart_tx    | out | 1     | serial out, to `fpga_top.uart_tx_pin` (§9) |
 | uart_rx    | in  | 1     | serial in, from `fpga_top.uart_rx_pin` (§9) |
+| display    | out | 20    | the DISPLAY register, to `fpga_top`'s 7-segment driver (§9) |
 
 `read_data` and `hit` are combinational from `addr`. Side effects (sending a
 byte, clearing `rx_ready`) happen on the rising edge that ends the
@@ -303,8 +305,11 @@ Registers are word-aligned; `addr[1:0]` is ignored, so use `lw`/`sw` (an
 | `0x1000_000C` | — | — | reserved, reads 0 |
 | `0x1000_1000` | CYCLE_LO | R | `cycle_count[31:0]` |
 | `0x1000_1004` | CYCLE_HI | R | `cycle_count[63:32]` |
+| `0x1000_3000` | DISPLAY | R/W | `[15:0]`: four hex digits, digit *i* in `[4i+3:4i]` (digit 0 is the rightmost). `[19:16]`: digit *i* lit when bit `16+i` is 1. `[31:20]` read 0. Reset 0 (all dark). Write it with `sw` |
 
-Writes to STATUS, RXDATA and the counter are ignored.
+Writes to STATUS, RXDATA and the counter are ignored. DISPLAY (NAN-80)
+takes the whole store word, so set it with `sw`; an `sb`/`sh` would write
+whatever the core drives on the other byte lanes.
 
 UART: 115200 8N1, LSB first. One bit = `round(CLK_FREQ_HZ / BAUD_RATE)`
 clocks: 217 at the 25 MHz CPU clock (115,207 baud, +0.006%), or 868 at
