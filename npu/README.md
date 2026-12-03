@@ -1,17 +1,10 @@
-# npu/
+# NPU RTL
 
-NPU RTL and the register-interface sources — a separate top-level folder
-from `rtl/` (the CPU core) because they have separate owners: this is
-Shorya's area (`docs/prd.md` §12).
+[`rtl/npu.sv`](rtl/npu.sv) implements the 8 × 8 signed int8
+multiply-accumulate array and its control registers.
+[`fpga_top.sv`](../rtl/fpga_top.sv) connects it to the CPU's
+memory-mapped I/O and shared-memory arbiter.
 
-- `rtl/` — the MAC/systolic array, implementing the register contract once
-  it's locked in `docs/interface_spec.md` §8 (drafted in `docs/prd.md` §7.3;
-  locking it is [NAN-64](https://sharibmasum.atlassian.net/browse/NAN-64)).
-
-Testbenches for this folder live under the repo's top-level `tb/npu/`,
-matching the convention every CPU module already uses (`tb/<module>/`).
-
-**Status:** scaffolding only. NAN-64 (the register contract) hasn't locked
-yet, so there's no RTL here. See `docs/jira.md` for the NPU epic's full
-ticket list and `docs/prd.md` §7.2 for why this can still start before the
-CPU phase closes.
+See the [locked register contract](../docs/interface_spec.md#npu-registers),
+the [NPU architecture and validation guide](../docs/npu.md), and the
+[standalone simulation tests](../tb/npu/).

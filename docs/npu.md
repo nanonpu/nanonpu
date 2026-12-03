@@ -1,11 +1,11 @@
 # NPU
 
 Owner: Shorya. Covers `npu/`, `tb/npu/`. Binding register-interface
-contract once locked: [`interface_spec.md`](interface_spec.md) §8 (NAN-64)
+contract: [`interface_spec.md` §8](interface_spec.md#npu-registers) (NAN-64)
 — this doc is the narrative "how it works and why," not the contract
 itself.
 
-## What's built right now
+## Integrated NPU
 
 NAN-67 implements the standalone NPU and its register block. A valid
 START freezes the configuration until the operation finishes. For each
@@ -14,6 +14,8 @@ time. The 64 MAC units accumulate each column–row outer product in
 parallel. After processing the shared dimension, the controller writes
 only the valid output words. DONE becomes visible after the last write
 is accepted. Invalid configurations report ERROR before any memory access.
+NAN-70 connects that register block and memory interface to the Basys 3
+top level.
 
 ## Key design decisions (area-specific — project-wide ones are in `prd.md` §3)
 
@@ -73,10 +75,3 @@ One means the NPU rejected the request. Two means the driver timed out.
   return the addressed byte on that edge. For writes, `mem_ready` means
   the 32-bit result word has been committed. The request stays stable
   while waiting.
-- **Memory side is ready to connect (NAN-69).** Wire the NPU's `mem_*`
-  ports straight to `core`'s `npu_mem_*` ports. `mem_arbiter` inside the
-  core shares main memory: the CPU always wins and the NPU waits for a free
-  cycle (`interface_spec.md` §12). `tb/arbitration/arb_top.sv` is a working
-  example of that wiring, tested under contention. What's left for NAN-70 is
-  the register side (`mmio.hit` + decode for the `0x1000_2000` window) and
-  `fpga_top`.

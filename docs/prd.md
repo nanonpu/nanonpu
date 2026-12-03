@@ -210,11 +210,11 @@ flowchart LR
 
 Concretely: CPU module RTL (Sarvesh's primary bucket) and the NPU register contract (Shorya's FR-07) both start day one. The moment G1 closes — which only needs a design decision, not working hardware — `pyref.py`'s NPU simulator (Sharib's FR-08) and the compiler's full frontend/IR/codegen/quantization work (Sharib's primary bucket, FR-13–FR-18) start too, entirely against simulation. NPU RTL itself (Shorya's primary bucket) also starts day one in simulation and only needs the real board at G2. The one truly serial dependency left is G4: the compiler's generated binary can't be checked against *real* NPU silicon until that silicon exists on the board — everything before that is parallel.
 
-### 7.3 NPU register interface (proposed in NAN-64)
+### 7.3 NPU register interface (locked in NAN-64)
 
-The proposed register layout and behavior are in [`interface_spec.md` §8](interface_spec.md#npu-registers). The compiler (FR-16), simulator (FR-08), and hand-written driver (FR-11) use the same aligned RV32I word loads and stores to configure the operation, start it, and poll its status.
+The canonical register layout and behavior are in [`interface_spec.md` §8](interface_spec.md#npu-registers). The compiler (FR-16), simulator (FR-08), and hand-written driver (FR-11) use the same aligned RV32I word loads and stores to configure the operation, start it, and poll its status.
 
-Lock this contract after review by the owners of the NPU, compiler, and CPU/MMIO. Update both documents in the same PR.
+The Basys 3 top level (NAN-70) enables this register window and connects the 8 × 8 NPU to shared RAM through the CPU-priority arbiter (NAN-69). The hand-written driver checks a known multiply. The compiler validation workflow (NAN-78) compares the same compiled program's serial report from `pyref.py` and the FPGA.
 
 ---
 
