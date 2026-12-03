@@ -15,6 +15,8 @@
 // LEDs: led[0] blinks from the 100 MHz oscillator (about 1.49 Hz, so the
 // board clock is alive), led[1] is on while the core is out of reset, and
 // the rest are off.
+//
+// 7-segment display (NAN-80): seg7 shows the core's MMIO DISPLAY register.
 
 module fpga_top #(
     parameter MEM_INIT_FILE = ""
@@ -23,7 +25,10 @@ module fpga_top #(
     input  logic        rst_btn,
     output logic        uart_tx_pin,
     input  logic        uart_rx_pin,
-    output logic [15:0] led
+    output logic [15:0] led,
+    output logic [6:0]  seg,     // 7-segment cathodes {g..a}, active-low
+    output logic        dp,      // decimal point, active-low
+    output logic [3:0]  an       // digit anodes, active-low
 );
 
     localparam int CPU_CLK_HZ = 25_000_000;
@@ -51,6 +56,7 @@ module fpga_top #(
     logic [4:0]  npu_reg_offset;
     logic        npu_reg_write;
     logic [31:0] npu_reg_wdata, npu_reg_rdata;
+    logic [19:0] display;
 
     core #(
         .MEM_INIT_FILE (MEM_INIT_FILE),
@@ -62,6 +68,7 @@ module fpga_top #(
         .rst_n         (rst_n),
         .uart_tx       (uart_tx_pin),
         .uart_rx       (uart_rx_pin),
+        .display       (display),
         .npu_mem_valid (npu_valid),
         .npu_mem_write (npu_write),
         .npu_mem_addr  (npu_addr),
@@ -87,6 +94,16 @@ module fpga_top #(
         .mem_wdata  (npu_wdata),
         .mem_ready  (npu_ready),
         .mem_rdata  (npu_rdata)
+    );
+
+    // ---- 7-segment display ------------------------------------------------
+    seg7 u_seg7 (
+        .clk   (clk_cpu),
+        .rst_n (rst_n),
+        .value (display),
+        .seg   (seg),
+        .dp    (dp),
+        .an    (an)
     );
 
     // ---- LEDs ---------------------------------------------------------------
